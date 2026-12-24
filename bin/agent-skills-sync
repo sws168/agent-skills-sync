@@ -390,6 +390,14 @@ def is_link_like(path: Path) -> bool:
     return bool(is_junction and is_junction())
 
 
+def symlinked_source(repo: Path):
+    """Return the mine/vendor dir if it is a symlink (write-escape), else None."""
+    for sub in SOURCES:
+        if (repo / sub).is_symlink():
+            return repo / sub
+    return None
+
+
 def link_one(src: Path, dest: Path, dry: bool, force: bool) -> str:
     if is_link_like(dest):
         if dest.resolve() == src:
@@ -397,8 +405,17 @@ def link_one(src: Path, dest: Path, dry: bool, force: bool) -> str:
         if not force:
             return f"CONFLICT symlink -> {os.readlink(dest)} (use --force to repoint)"
         if not dry:
+            try:
+                old = os.readlink(dest)
+            except OSError:
+                old = None
             dest.unlink()
-            dest.symlink_to(src, target_is_directory=True)
+            try:
+                dest.symlink_to(src, target_is_directory=True)
+            except OSError as exc:
+                if old is not None:
+                    dest.symlink_to(old, target_is_directory=True)
+                return f"ERROR could not repoint ({exc}); original link restored"
         return "repointed"
     if dest.exists():
         if not force:
@@ -690,6 +707,11 @@ def scan_adoptable(targets: dict, repo: Path):
 def cmd_adopt(args) -> int:
     paint_for(args)
     repo = expand_path(args.repo)
+    bad = symlinked_source(repo)
+    if bad is not None:
+        print(PAINT.err(f"error: {bad} is a symlink; refusing to write outside the repo"),
+              file=sys.stderr)
+        return 1
     if not args.dry_run:
         for sub in SOURCES:
             (repo / sub).mkdir(parents=True, exist_ok=True)
@@ -725,7 +747,14 @@ def cmd_adopt(args) -> int:
                 if not args.dry_run:
                     backup = unique_backup(src_dir)
                     src_dir.rename(backup)
-                    src_dir.symlink_to(dest.resolve(), target_is_directory=True)
+                    try:
+                        src_dir.symlink_to(dest.resolve(), target_is_directory=True)
+                    except OSError as exc:
+                        backup.rename(src_dir)  # rollback
+                        print(f"{label}: {PAINT.err(f'ERROR could not symlink ({exc}); restored')}")
+                        rc = 1
+                        continue
+                    action += f" (original backed up to {backup.name})"
                 print(f"{'[dry-run] ' if args.dry_run else ''}{label}: {PAINT.dim(action)}")
             else:
                 print(f"{label}: {PAINT.err('CONFLICT different copy already in repo, skipped')}")
@@ -768,15 +797,16 @@ def cmd_new(args) -> int:
     if args.description and ("\n" in args.description or "\r" in args.description):
         print(PAINT.err("error: --description must be one line"), file=sys.stderr)
         return 2
-    if False:
-        print(PAINT.err(f"error: invalid skill name {name!r}"), file=sys.stderr)
-        return 2
     skills, _ = discover(repo)
     if name in skills:
         print(PAINT.err(f"error: skill {name!r} already exists at {skills[name]}"),
               file=sys.stderr)
         return 1
     source = "vendor" if args.vendor else "mine"
+    if (repo / source).is_symlink():
+        print(PAINT.err(f"error: {repo / source} is a symlink; refusing to write outside the repo"),
+              file=sys.stderr)
+        return 1
     dest = repo / source / name
     if dest.exists():
         print(PAINT.err(f"error: {dest} already exists"), file=sys.stderr)
@@ -1004,6 +1034,11 @@ exit $RC
 def cmd_init(args) -> int:
     paint_for(args)
     repo = expand_path(args.path or args.repo)
+    bad = symlinked_source(repo)
+    if bad is not None:
+        print(PAINT.err(f"error: {bad} is a symlink; refusing to write outside the repo"),
+              file=sys.stderr)
+        return 1
     for sub in SOURCES:
         (repo / sub).mkdir(parents=True, exist_ok=True)
         keep = repo / sub / ".gitkeep"
