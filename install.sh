@@ -126,6 +126,7 @@ for src in bin/agent-skills-sync bin/skill-sync; do
     echo "error: $src not found next to install.sh" >&2; exit 1; }
 done
 
+chmod +x "$SRC_DIR/bin/agent-skills-sync" "$SRC_DIR/bin/skill-sync" 2>/dev/null || true
 mkdir -p "$BIN_DIR"
 install_one "$SRC_DIR/bin/agent-skills-sync" "$DEST"
 install_one "$SRC_DIR/bin/skill-sync" "$ALIAS"
