@@ -16,7 +16,7 @@ def run(repo, *argv):
     env["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / "ass-no-config")
     return subprocess.run(
         [sys.executable, str(CLI), "--repo", str(repo), *argv],
-        capture_output=True, text=True, env=env,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
     )
 
 
@@ -113,7 +113,7 @@ class AgentSkillsSyncTest(unittest.TestCase):
         env = dict(os.environ, HOME=str(Path(self.tmp.name) / "home"),
                    PATH="/usr/bin:/bin")
         out = subprocess.run(["sh", str(self.repo / "link.sh")],
-                             capture_output=True, text=True, env=env)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
         self.assertEqual(out.returncode, 0, out.stderr)
         home = Path(env["HOME"])
         self.assertTrue((home / ".claude" / "skills" / "alpha").is_symlink())
@@ -146,12 +146,14 @@ class UpgradeTest(unittest.TestCase):
 
     def test_agents_command_and_config_agent(self):
         config = self.root / "config.json"
-        config.write_text('{"agents": {"mybot": "%s"}, "disabled": ["grok"]}'
-                          % (self.root / "mybot-skills"))
+        import json as _json
+        config.write_text(_json.dumps(
+            {"agents": {"mybot": str(self.root / "mybot-skills")},
+             "disabled": ["grok"]}))
         out = subprocess.run(
             [sys.executable, str(CLI), "--repo", str(self.repo),
              "--config", str(config), "agents", "--json"],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(out.returncode, 0, out.stderr)
         import json
         rows = {r["agent"]: r for r in json.loads(out.stdout)}
@@ -234,13 +236,13 @@ class UpgradeTest(unittest.TestCase):
             [sys.executable, str(CLI), "--repo", str(self.repo),
              "--color", "always", "status",
              "--claude-dir", str(self.claude)],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertIn("\033[", out.stdout)
         out = subprocess.run(
             [sys.executable, str(CLI), "--repo", str(self.repo),
              "--color", "never", "status",
              "--claude-dir", str(self.claude)],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertNotIn("\033[", out.stdout)
 
     def test_status_json_and_version(self):
@@ -251,7 +253,7 @@ class UpgradeTest(unittest.TestCase):
         data = json.loads(out.stdout)
         self.assertEqual(data["skills"][0]["source"], "vendor")
         out = subprocess.run([sys.executable, str(CLI), "--version"],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertIn("Agent Skills Sync 0.", out.stdout)
 
 
@@ -369,7 +371,7 @@ class AuditRegressionTest(unittest.TestCase):
         out = subprocess.run(
             [sys.executable, str(CLI), "--repo", str(self.repo),
              "--config", str(config), "agents"],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("bad config", out.stderr)
 
@@ -451,7 +453,7 @@ class RenameI18nTest(unittest.TestCase):
                 del e[k]
         e.update(env or {})
         return subprocess.run([sys.executable, str(CLI), *argv],
-                              capture_output=True, text=True, env=e)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", env=e)
 
     def test_help_three_languages(self):
         zh = self.cli("--lang", "zh", "--help")
@@ -481,7 +483,7 @@ class RenameI18nTest(unittest.TestCase):
 
     def test_legacy_alias_and_env(self):
         out = subprocess.run([sys.executable, str(LEGACY_CLI), "--version"],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("Agent Skills Sync", out.stdout)
         with tempfile.TemporaryDirectory() as td:
@@ -523,14 +525,14 @@ class InstallScriptTest(unittest.TestCase):
         e.update(env or {})
         return subprocess.run(
             ["sh", str(ROOT / "install.sh"), "--prefix", str(self.prefix),
-             *argv], capture_output=True, text=True, env=e)
+             *argv], capture_output=True, text=True, encoding="utf-8", errors="replace", env=e)
 
     def test_install_and_uninstall_both_names(self):
         out = self.install()
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         for name in ("agent-skills-sync", "skill-sync"):
             ver = subprocess.run([str(self.bin / name), "--version"],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertIn("Agent Skills Sync", ver.stdout)
         out = self.install("--uninstall")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
@@ -554,7 +556,7 @@ class InstallScriptTest(unittest.TestCase):
     def test_empty_prefix_rejected(self):
         out = subprocess.run(
             ["sh", str(ROOT / "install.sh"), "--prefix=", "--uninstall"],
-            capture_output=True, text=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=dict(os.environ, HOME=self.tmp.name))
         # empty --prefix falls back to $HOME/.local, never /bin
         self.assertNotIn("at /bin/", out.stdout)
@@ -568,7 +570,7 @@ class LangEdgeTest(unittest.TestCase):
              and k not in ("LANGUAGE", "LC_ALL", "LANG", "XDG_CONFIG_HOME")}
         e.update(env or {})
         return subprocess.run([sys.executable, str(CLI), *argv],
-                              capture_output=True, text=True, env=e)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", env=e)
 
     def test_last_lang_wins_and_no_abbreviation(self):
         out = self.cli("--lang", "zh", "--lang", "ko", "--help")
@@ -605,7 +607,7 @@ class LangEdgeTest(unittest.TestCase):
             (cfg / "config.json").write_text('{"disabled": ["claude"]}')
             out = subprocess.run(
                 [sys.executable, str(CLI), "agents"],
-                capture_output=True, text=True, cwd=td,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=td,
                 env=dict(os.environ, HOME=td, XDG_CONFIG_HOME="rel"))
             self.assertIn("claude", out.stdout)
 
