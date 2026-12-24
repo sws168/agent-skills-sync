@@ -1,19 +1,35 @@
-# Agent Skills Sync
+# 🔗 Agent Skills Sync：一个技能仓库，喂饱所有 AI Agent
+
+> **你调教出来的技能，只住在一处**——软链接到 Claude Code、Codex 等
+> 每个 Agent，Git 跨电脑同步。改一处，处处生效。
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md)
 
+[![Stars](https://img.shields.io/github/stars/sws168/agent-skills-sync?style=flat)](https://github.com/sws168/agent-skills-sync/stargazers)
 [![CI](https://github.com/sws168/agent-skills-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/sws168/agent-skills-sync/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](#安装)
 
-**一个技能仓库本尊，软链接到每个 Agent，Git 跨电脑同步。**
+---
 
-你慢慢调教出来的 Skill 是你的资产。Agent Skills Sync 让它们只住在一处——
-一个归你所有的 Git 仓库，分 `mine/`（你自己写的）和 `vendor/`（你收集来的）——
-而不是在每台电脑、每个 Agent 的目录里各存一份、越改越不一致。改一处，
-Claude Code、Codex、DeepSeek、Cursor、Copilot、Gemini、Hermes、Grok、
-OpenCode 读到的都是同一份。
+## 🚀 这是什么？
+
+Agent Skills Sync 把你的技能放在一个归你所有的 Git 仓库里——分
+`mine/`（你自己写的）和 `vendor/`（你收集来的）——而不是在每台电脑、
+每个 Agent 的目录里各存一份、越改越不一致。仓库里的每个技能都：
+
+- 🎯 **只有一个本尊**：一份是真相，Agent 目录里只有指向它的软链接
+- 🧠 **归你所有**：`adopt` 收编磁盘上已有的技能，自动分类
+  `mine/` / `vendor/`，并打印分类理由
+- 📋 **可检查**：`doctor` 核查链接、frontmatter 和仓库健康；
+  有冲突先中止，什么都不动
+- ✅ **可迁移**：纯 Git 跨电脑同步；没装 CLI 时 `link.sh` 也能重新链接
+
+**你可以把它想象成：** 一个所有 Agent 共用的工具箱——Claude Code、
+Codex、DeepSeek、Cursor、Copilot、Gemini、Hermes、Grok、OpenCode
+读的都是同一份文件，修一次，全部生效。
 
 ![Agent Skills Sync 终端演示](assets/demo.svg)
 

@@ -1,21 +1,38 @@
-# Agent Skills Sync
+# 🔗 Agent Skills Sync: 모든 AI 에이전트를 위한 스킬 저장소 하나
+
+> **다듬어 온 스킬은 단 한 곳에만** — Claude Code, Codex 등 모든
+> 에이전트에 심볼릭 링크하고, Git으로 컴퓨터 간 동기화합니다.
+> 한 번 고치면 모든 곳에 반영됩니다.
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md)
 
+[![Stars](https://img.shields.io/github/stars/sws168/agent-skills-sync?style=flat)](https://github.com/sws168/agent-skills-sync/stargazers)
 [![CI](https://github.com/sws168/agent-skills-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/sws168/agent-skills-sync/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](#설치)
 
-**하나의 스킬 저장소 원본을 모든 에이전트에 심볼릭 링크하고, Git으로
-컴퓨터 간 동기화합니다.**
+---
 
-조금씩 다듬어 온 스킬은 자산입니다. Agent Skills Sync는 그 스킬을
-단 한 곳 — 직접 소유한 Git 저장소, `mine/`(직접 쓴 것)과
-`vendor/`(수집한 것)으로 나눈 — 에만 두고, 컴퓨터마다 에이전트 폴더마다
-흩어져 서로 달라지는 복사본을 없앱니다. 한 번 고치면 Claude Code, Codex,
-DeepSeek, Cursor, Copilot, Gemini, Hermes, Grok, OpenCode가 모두 같은
-파일을 읽습니다.
+## 🚀 이게 뭔가요?
+
+Agent Skills Sync는 스킬을 직접 소유한 Git 저장소 하나에 둡니다 —
+`mine/`(직접 쓴 것)과 `vendor/`(수집한 것)으로 나눠서 — 컴퓨터마다
+에이전트 폴더마다 흩어져 서로 달라지는 복사본 대신에요. 저장소의
+모든 스킬은:
+
+- 🎯 **원본이 하나**: 한 부가 진실이고, 에이전트 폴더에는 심볼릭 링크만
+- 🧠 **내 소유**: `adopt`가 디스크에 이미 있는 스킬을 수집해
+  `mine/` / `vendor/`로 분류하고 이유를 출력합니다
+- 📋 **검사 가능**: `doctor`가 링크, frontmatter, 저장소 상태를 확인;
+  충돌이 있으면 아무것도 건드리기 전에 중단합니다
+- ✅ **이식 가능**: 순수 Git으로 컴퓨터 간 동기화; CLI가 없어도
+  `link.sh`로 다시 링크할 수 있습니다
+
+**이렇게 생각하세요:** 모든 에이전트가 함께 쓰는 공구함 하나 —
+Claude Code, Codex, DeepSeek, Cursor, Copilot, Gemini, Hermes, Grok,
+OpenCode가 모두 같은 파일을 읽고, 한 번의 수정이 전부 반영됩니다.
 
 ![Agent Skills Sync 터미널 데모](assets/demo.svg)
 

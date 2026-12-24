@@ -1,20 +1,38 @@
-# Agent Skills Sync
+# 🔗 Agent Skills Sync: one skills repo for every AI agent
+
+> **Your tuned skills, in exactly one place** — symlinked into Claude Code,
+> Codex and more, synced across machines with Git. Edit once; every agent
+> reads the same files.
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md)
 
+[![Stars](https://img.shields.io/github/stars/sws168/agent-skills-sync?style=flat)](https://github.com/sws168/agent-skills-sync/stargazers)
 [![CI](https://github.com/sws168/agent-skills-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/sws168/agent-skills-sync/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](#install)
 
-**One canonical copy of your AI agent skills, symlinked into every agent,
-synced across machines with Git.**
+---
 
-Your tuned skills are an asset. Agent Skills Sync keeps them in exactly one
-place — a Git repo you own, split into `mine/` (you wrote them) and
-`vendor/` (you collected them) — instead of drifting copies inside each
-agent's folder on each computer. Edit once; Claude Code, Codex, DeepSeek,
-Cursor, Copilot, Gemini, Hermes, Grok and OpenCode all read the same files.
+## 🚀 What is this?
+
+Agent Skills Sync keeps your skills in a single Git repo you own — split
+into `mine/` (you wrote them) and `vendor/` (you collected them) — instead
+of drifting copies inside each agent's folder on each computer. Every skill
+in the repo is:
+
+- 🎯 **Canonical**: one copy is the truth; agents only hold symlinks to it
+- 🧠 **Yours**: `adopt` harvests skills already on disk and classifies them
+  `mine/` vs `vendor/`, with the reason printed
+- 📋 **Checked**: `doctor` verifies links, frontmatter and repo health;
+  conflicts abort before anything is touched
+- ✅ **Portable**: plain Git syncs it across machines; `link.sh` re-links
+  even without the CLI installed
+
+**Think of it as:** one toolbox every agent reaches into — Claude Code,
+Codex, DeepSeek, Cursor, Copilot, Gemini, Hermes, Grok and OpenCode all
+read the same files, and a fix lands everywhere at once.
 
 ![Agent Skills Sync terminal demo](assets/demo.svg)
 
