@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="430" viewBox="0 0 860 430" role="img" aria-label="Agent Skills Sync terminal demo">
+  <rect width="860" height="430" rx="14" fill="#0d1117"/>
+  <rect width="860" height="42" rx="14" fill="#161b22"/>
+  <circle cx="28" cy="21" r="7" fill="#ff5f57"/><circle cx="52" cy="21" r="7" fill="#febc2e"/><circle cx="76" cy="21" r="7" fill="#28c840"/>
+  <text x="430" y="27" fill="#8b949e" font-family="ui-monospace,Menlo,monospace" font-size="14" text-anchor="middle">Agent Skills Sync — one repo, every agent</text>
+  <g font-family="ui-monospace,Menlo,Consolas,monospace" font-size="16">
+    <text x="34" y="82" fill="#58a6ff">$ agent-skills-sync adopt --dry-run</text>
+    <text x="34" y="110" fill="#c9d1d9">claude: research -&gt; mine/ (no upstream markers)</text>
+    <text x="34" y="136" fill="#c9d1d9">hermes: web-design -&gt; vendor/ (license file present)</text>
+    <text x="34" y="176" fill="#58a6ff">$ agent-skills-sync link</text>
+    <text x="34" y="204" fill="#3fb950">claude: research -&gt; linked</text>
+    <text x="34" y="230" fill="#3fb950">codex+deepseek: research -&gt; linked</text>
+    <text x="34" y="256" fill="#3fb950">hermes: research -&gt; linked</text>
+    <text x="34" y="282" fill="#3fb950">grok: research -&gt; linked</text>
+    <text x="34" y="322" fill="#58a6ff">$ agent-skills-sync doctor</text>
+    <text x="34" y="350" fill="#c9d1d9">  ✓ 2 skill(s) in repo</text>
+    <text x="34" y="376" fill="#c9d1d9">  ✓ agents detected: claude, codex, deepseek, hermes, grok</text>
+    <text x="34" y="402" fill="#3fb950">0 error(s), 0 warning(s) — all good</text>
+  </g>
+</svg>
