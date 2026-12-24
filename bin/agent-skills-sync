@@ -1,0 +1,1439 @@
+#!/usr/bin/env python3
+"""Agent Skills Sync: one canonical skills repo, symlinked into every agent.
+
+Layout of the canonical repo (the single source of truth):
+
+    skills-repo/
+      mine/      skills you wrote
+      vendor/    skills you collected from elsewhere
+      README.md  human instructions
+      AGENTS.md  instructions for AI agents
+
+Each skill is a directory containing SKILL.md. `link` creates a symlink
+per skill inside each detected agent's skills directory, so every agent
+reads the same files. Cross-machine sync is plain Git: commit, push,
+pull on the other machine, then re-run `link`.
+
+Safety rules:
+  * Never overwrite a real file/directory. --force renames it to a
+    timestamped .bak sibling first; nothing is deleted.
+  * `unlink` only removes symlinks that point into the repo.
+  * Duplicate skill names across mine/ and vendor/ are an error.
+  * `adopt` moves (never deletes) an existing skill into the repo and
+    leaves a symlink behind, so the agent keeps working.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+__version__ = "0.3.0"
+SOURCES = ("mine", "vendor")
+SKIP_NAMES = {".hub", "synced", "__pycache__"}
+
+# Known agents: name -> (default skills dir, home marker dir, binary).
+# Paths are defaults only; every one can be overridden by env var
+# AGENT_SKILLS_SYNC_<NAME>_DIR (legacy SKILL_SYNC_<NAME>_DIR also
+# honoured), by config file, or by --agent-dir name=path.
+# DeepSeek Harness reads the shared ~/.agents/skills hub (same as Codex),
+# so identical targets are de-duplicated and labelled jointly.
+AGENT_REGISTRY = {
+    "claude":   ("~/.claude/skills",        "~/.claude",  "claude"),
+    "codex":    ("~/.agents/skills",        "~/.codex",   "codex"),
+    "deepseek": ("~/.agents/skills",        "~/.dsh",     "dsh"),
+    "cursor":   ("~/.cursor/skills",        "~/.cursor",  "cursor"),
+    "copilot":  ("~/.copilot/skills",       "~/.copilot", "copilot"),
+    "gemini":   ("~/.gemini/skills",        "~/.gemini",  "gemini"),
+    "hermes":   ("~/.hermes/skills",        "~/.hermes",  "hermes"),
+    "grok":     ("~/.grok/skills",          "~/.grok",    "grok"),
+    "opencode": ("~/.config/opencode/skills", "~/.config/opencode", "opencode"),
+}
+# Back-compat aliases
+AGENT_ALIASES = {"claude-code": "claude", "grok-bot": "grok",
+                 "hermes-agent": "hermes", "deepseek-harness": "deepseek"}
+
+
+def expand_path(value) -> Path:
+    return Path(os.path.expandvars(str(value))).expanduser()
+
+
+def env_first(*names):
+    """First set env var; new AGENT_SKILLS_SYNC_* names win over legacy."""
+    for name in names:
+        value = os.environ.get(name)
+        if value and value.strip():
+            return value
+    return None
+
+
+def default_repo() -> Path:
+    return Path(env_first("AGENT_SKILLS_SYNC_REPO", "SKILL_SYNC_REPO")
+                or "~/.agents/skills-repo").expanduser()
+
+
+def default_config_path() -> Path:
+    env = env_first("AGENT_SKILLS_SYNC_CONFIG", "SKILL_SYNC_CONFIG")
+    if env:
+        return expand_path(env)
+    xdg_raw = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    xdg = expand_path(xdg_raw) if xdg_raw else Path("~/.config").expanduser()
+    if not xdg.is_absolute():
+        # XDG spec: relative XDG_CONFIG_HOME is ignored. Never load a
+        # config from the current directory.
+        xdg = Path("~/.config").expanduser()
+    new = xdg / "agent-skills-sync" / "config.json"
+    legacy = xdg / "skill-sync" / "config.json"
+    # Prefer the new location; fall back to a legacy config if only it
+    # exists. A path that exists but is not a file is an error, not a
+    # silent fallback (load_config reports it).
+    if new.is_file() or os.path.lexists(new):
+        return new
+    return legacy
+
+
+def load_config(args) -> dict:
+    explicit = getattr(args, "config", None) or env_first(
+        "AGENT_SKILLS_SYNC_CONFIG", "SKILL_SYNC_CONFIG")
+    path = expand_path(explicit) if explicit else default_config_path()
+    if explicit and not path.is_file():
+        raise UsageError(f"error: config {path} does not exist or is not a file")
+    if os.path.lexists(path) and not path.is_file():
+        raise UsageError(f"error: config {path} exists but is not a file")
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(data, dict):
+                raise UsageError(f"error: config {path} must be a JSON object")
+            if "agents" in data and not isinstance(data["agents"], dict):
+                raise UsageError(f"error: config {path}: agents must be an object")
+            if "disabled" in data and not isinstance(data["disabled"], list):
+                raise UsageError(f"error: config {path}: disabled must be a list")
+            for k, v in (data.get("agents") or {}).items():
+                if not isinstance(v, str) or not v.strip():
+                    raise UsageError(f"error: config {path}: agents.{k} must be a non-empty path string")
+            for v in data.get("disabled") or []:
+                if not isinstance(v, str):
+                    raise UsageError(f"error: config {path}: disabled entries must be strings")
+            unknown = set(data) - {"agents", "disabled"}
+            if unknown:
+                print(f"warning: config {path}: unknown key(s) {sorted(unknown)}",
+                      file=sys.stderr)
+            if isinstance(data.get("agents"), dict):
+                resolved = {}
+                for k, v in data["agents"].items():
+                    name = resolve_agent_name(k)
+                    if name in resolved:
+                        raise UsageError(
+                            f"error: config {path}: duplicate agent {name!r} "
+                            f"(via alias {k!r})")
+                    resolved[name] = v
+                data["agents"] = resolved
+            if isinstance(data.get("disabled"), list):
+                data["disabled"] = [resolve_agent_name(v) for v in data["disabled"]]
+            data["_path"] = str(path)
+            return data
+        except (OSError, ValueError) as exc:
+            raise UsageError(f"error: bad config {path}: {exc}")
+    return {}
+
+
+# ---------------------------------------------------------------- colour
+class UsageError(Exception):
+    pass
+
+
+class Paint:
+    def __init__(self, mode: str = "auto"):
+        self.on = mode == "always" or (
+            mode == "auto" and sys.stdout.isatty()
+            and "NO_COLOR" not in os.environ
+            and os.environ.get("TERM") != "dumb") or (
+            mode == "auto" and bool(os.environ.get("FORCE_COLOR"))
+            and "NO_COLOR" not in os.environ)
+
+    def _w(self, code: str, text: str) -> str:
+        return f"\033[{code}m{text}\033[0m" if self.on else text
+
+    def ok(self, t): return self._w("32", t)
+    def warn(self, t): return self._w("33", t)
+    def err(self, t): return self._w("31", t)
+    def dim(self, t): return self._w("2", t)
+    def bold(self, t): return self._w("1", t)
+    def cyan(self, t): return self._w("36", t)
+
+
+PAINT = Paint()
+
+
+def paint_for(args) -> Paint:
+    global PAINT
+    PAINT = Paint(getattr(args, "color", "auto") or "auto")
+    return PAINT
+
+
+# ---------------------------------------------------------------- agents
+def agent_dir(name: str, config: dict) -> Path:
+    env = env_first(f"AGENT_SKILLS_SYNC_{name.upper()}_DIR",
+                    f"SKILL_SYNC_{name.upper()}_DIR")
+    if env:
+        return expand_path(env)
+    cfg_agents = config.get("agents") or {}
+    if not isinstance(cfg_agents, dict):
+        cfg_agents = {}
+    if name in cfg_agents:
+        return expand_path(cfg_agents[name])
+    if name == "hermes" and os.environ.get("HERMES_HOME"):
+        return expand_path(os.environ["HERMES_HOME"]) / "skills"
+    if name == "deepseek" and os.environ.get("DSH_HOME"):
+        return expand_path(os.environ["DSH_HOME"]) / "skills"
+    return Path(AGENT_REGISTRY[name][0]).expanduser()
+
+
+def agent_detected(name: str, config: dict) -> bool:
+    if env_first(f"AGENT_SKILLS_SYNC_{name.upper()}_DIR",
+                 f"SKILL_SYNC_{name.upper()}_DIR"):
+        return True
+    if name in (config.get("agents") or {}):
+        return True
+    skills_dir = agent_dir(name, config)
+    marker = Path(AGENT_REGISTRY[name][1]).expanduser()
+    binary = AGENT_REGISTRY[name][2]
+    if name == "deepseek":
+        # Its skills dir is the shared ~/.agents hub; existence of the hub
+        # alone does not mean DeepSeek is installed.
+        return marker.is_dir() or bool(shutil.which(binary))
+    return skills_dir.is_dir() or marker.is_dir() or bool(shutil.which(binary))
+
+
+def all_agent_names(config: dict) -> list:
+    names = list(AGENT_REGISTRY)
+    for extra in (config.get("agents") or {}) if isinstance(config.get("agents"), dict) else {}:
+        if extra not in names:
+            names.append(extra)
+    disabled = set(config.get("disabled") or []) if isinstance(config.get("disabled"), list) else set()
+    return [n for n in names if n not in disabled]
+
+
+def resolve_agent_name(raw: str) -> str:
+    return AGENT_ALIASES.get(raw.strip().lower(), raw.strip().lower())
+
+
+def selected_targets(args, config=None) -> dict:
+    """Ordered {label: dir}; identical dirs merged as 'codex+deepseek'."""
+    config = load_config(args) if config is None else config
+    chosen: dict = {}
+
+    def add(name, path):
+        chosen[name] = Path(path).expanduser()
+
+    explicit_dirs = {}
+    if getattr(args, "claude_dir", None):
+        explicit_dirs["claude"] = args.claude_dir
+    if getattr(args, "codex_dir", None):
+        explicit_dirs["codex"] = args.codex_dir
+    for item in getattr(args, "agent_dir", []) or []:
+        if "=" not in item:
+            raise SystemExit(f"--agent-dir expects name=path, got {item!r}")
+        n, p = item.split("=", 1)
+        explicit_dirs[resolve_agent_name(n)] = p
+
+    requested = []
+    for item in getattr(args, "agent", []) or []:
+        requested += [resolve_agent_name(x) for x in item.split(",") if x.strip()]
+    target = getattr(args, "target", None)
+    if target and target != "both":
+        requested.append(resolve_agent_name(target))
+    elif target == "both" and not requested and not explicit_dirs:
+        requested = ["claude", "codex"]
+
+    if getattr(args, "all_agents", False):
+        requested = all_agent_names(config)
+    elif not requested and not explicit_dirs and not (getattr(args, "extra_dir", []) or []):
+        # Default: whatever is actually installed; fall back to the two
+        # most common so a fresh machine still gets a useful result.
+        requested = [n for n in all_agent_names(config)
+                     if agent_detected(n, config)] or ["claude", "codex"]
+
+    disabled = set(config.get("disabled") or [])
+    clash = disabled & set(requested)
+    if clash and not getattr(args, "all_agents", False):
+        raise UsageError("error: agent(s) disabled in config: " + ", ".join(sorted(clash)))
+    requested = [n for n in requested if n not in disabled]
+    for name in requested:
+        if name in explicit_dirs:
+            add(name, explicit_dirs.pop(name))
+        elif name in AGENT_REGISTRY or name in (config.get("agents") or {}):
+            add(name, agent_dir(name, config))
+        else:
+            raise UsageError(
+                f"unknown agent {name!r}; known: {', '.join(all_agent_names(config))} "
+                f"(or define it in config / --agent-dir {name}=PATH)")
+    for name, path in explicit_dirs.items():
+        if name in disabled:
+            raise UsageError(f"error: agent {name!r} is disabled in config")
+        add(name, path)
+    for extra in getattr(args, "extra_dir", []) or []:
+        add(f"extra:{extra}", extra)
+
+    repo = expand_path(getattr(args, "repo", default_repo())).resolve()
+    for name, path in chosen.items():
+        if not str(path).strip() or str(path) == ".":
+            raise UsageError(f"error: agent {name!r} has an empty path")
+        resolved = path.resolve()
+        if resolved == repo or repo in resolved.parents or resolved in repo.parents:
+            raise UsageError(
+                f"error: agent {name!r} dir {path} overlaps the skills repo {repo}")
+    # De-duplicate identical target directories (codex/deepseek hub).
+    merged: dict = {}
+    seen: dict = {}
+    for name, path in chosen.items():
+        key = str(path.resolve()) if path.exists() else str(path.absolute())
+        if key in seen:
+            label = seen[key]
+            merged[f"{label}+{name}"] = merged.pop(label)
+            seen[key] = f"{label}+{name}"
+        else:
+            merged[name] = path
+            seen[key] = name
+    return merged
+
+
+# ---------------------------------------------------------------- skills
+def discover(repo: Path):
+    """Return {skill_name: dir} and a list of duplicate-name errors."""
+    found, errors, seen = {}, [], {}
+    for source in SOURCES:
+        base = repo / source
+        if base.is_symlink():
+            errors.append(f"{base} is a symlink; refusing to follow it out of the repo")
+            continue
+        if not base.is_dir():
+            continue
+        for child in sorted(base.iterdir()):
+            if child.is_symlink():
+                if (child / "SKILL.md").is_file():
+                    errors.append(f"skill '{child.name}' is a symlink to "
+                                  f"{os.readlink(child)}; move the real directory "
+                                  f"into {source}/ instead")
+                continue
+            if child.is_dir() and (child / "SKILL.md").is_file():
+                key = child.name.casefold()
+                if key in seen:
+                    errors.append(
+                        f"duplicate skill '{child.name}': {seen[key]} and {child} "
+                        f"(names must differ by more than case)")
+                else:
+                    seen[key] = child
+                    found[child.name] = child.resolve()
+    return found, errors
+
+
+def parse_frontmatter(skill_md: Path) -> dict:
+    meta = {}
+    try:
+        with skill_md.open(encoding="utf-8-sig", errors="replace") as fh:
+            lines = [next(fh, "") for _ in range(61)]
+    except OSError:
+        return meta
+    if not lines or lines[0].strip() != "---":
+        return meta
+    for line in lines[1:60]:
+        if line.strip() == "---":
+            break
+        if ":" in line and not line.startswith((" ", "\t", "-")):
+            k, v = line.split(":", 1)
+            meta[k.strip().lower()] = v.strip().strip("'\"")
+    return meta
+
+
+def tree_hash(path: Path) -> str:
+    h = hashlib.sha256()
+    def feed(*parts):
+        for part in parts:
+            b = part if isinstance(part, bytes) else str(part).encode()
+            h.update(len(b).to_bytes(8, "big")); h.update(b)
+    for f in sorted(path.rglob("*"), key=lambda x: os.fsencode(x.relative_to(path))):
+        rel = os.fsencode(f.relative_to(path))
+        if f.is_symlink():
+            feed(b"link", rel, os.fsencode(os.readlink(f)))
+        elif f.is_dir():
+            feed(b"dir", rel)
+        elif f.is_file():
+            feed(b"file", rel, oct(f.stat().st_mode & 0o777), str(f.stat().st_size))
+            with f.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+    return h.hexdigest()
+
+
+def unique_backup(path: Path) -> Path:
+    base = path.with_name(path.name + ".bak-" + datetime.now().strftime("%Y%m%d%H%M%S"))
+    cand, i = base, 1
+    while os.path.lexists(cand):
+        i += 1
+        cand = base.with_name(base.name + f"-{i}")
+    return cand
+
+
+def is_link_like(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)  # Python 3.12+, Windows
+    return bool(is_junction and is_junction())
+
+
+def link_one(src: Path, dest: Path, dry: bool, force: bool) -> str:
+    if is_link_like(dest):
+        if dest.resolve() == src:
+            return "ok (already linked)"
+        if not force:
+            return f"CONFLICT symlink -> {os.readlink(dest)} (use --force to repoint)"
+        if not dry:
+            dest.unlink()
+            dest.symlink_to(src, target_is_directory=True)
+        return "repointed"
+    if dest.exists():
+        if not force:
+            return "CONFLICT real path exists (use --force to back it up, or adopt it)"
+        backup = unique_backup(dest)
+        if not dry:
+            dest.rename(backup)
+            try:
+                dest.symlink_to(src, target_is_directory=True)
+            except OSError as exc:
+                backup.rename(dest)  # rollback: agent keeps its skill
+                return f"ERROR could not link ({exc}); original restored"
+        return f"backed up to {backup.name}, linked"
+    if not dry:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.symlink_to(src, target_is_directory=True)
+    return "linked"
+
+
+def state_of(src: Path, dest: Path) -> str:
+    if dest.is_symlink():
+        return "linked" if dest.resolve() == src else "wrong-link"
+    return "blocked" if dest.exists() else "missing"
+
+
+# ---------------------------------------------------------------- commands
+def cmd_agents(args) -> int:
+    paint_for(args)
+    config = load_config(args)
+    rows = []
+    for name in all_agent_names(config):
+        rows.append({"agent": name, "dir": str(agent_dir(name, config)),
+                     "detected": agent_detected(name, config)})
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    print(PAINT.bold("Agents") + PAINT.dim(
+        "  (override: AGENT_SKILLS_SYNC_<NAME>_DIR, config agents{}, --agent-dir name=path)"))
+    for r in rows:
+        mark = PAINT.ok("✓ detected") if r["detected"] else PAINT.dim("· not found")
+        print(f"  {r['agent']:<10} {mark:<22} {r['dir']}")
+    if config.get("_path"):
+        print(PAINT.dim(f"config: {config['_path']}"))
+    return 0
+
+
+def cmd_link(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo)
+    skills, errors = discover(repo)
+    for e in errors:
+        print(PAINT.err(f"error: {e}"), file=sys.stderr)
+    if errors:
+        return 2
+    only = set(getattr(args, "only", []) or [])
+    exclude = set(getattr(args, "exclude", []) or [])
+    unknown = (only | exclude) - set(skills)
+    if unknown:
+        print(PAINT.err("error: unknown skill(s): " + ", ".join(sorted(unknown))),
+              file=sys.stderr)
+        return 1
+    if only:
+        skills = {n: v for n, v in skills.items() if n in only}
+    skills = {n: v for n, v in skills.items() if n not in exclude}
+    if not skills:
+        print(f"no skills found under {repo}/mine or {repo}/vendor "
+              f"(try: agent-skills-sync adopt)")
+        return 1
+    targets = selected_targets(args)
+    # Preflight: find every conflict before touching anything.
+    conflicts = []
+    if not args.force:
+        for tname, tdir in targets.items():
+            for name, src in sorted(skills.items()):
+                dest = tdir / name
+                if dest.is_symlink():
+                    if dest.resolve() != src:
+                        conflicts.append(f"{tname}: {name} -> CONFLICT symlink -> {os.readlink(dest)}")
+                elif dest.exists():
+                    conflicts.append(f"{tname}: {name} -> CONFLICT real path exists "
+                                     f"(adopt it, or link --force to back it up)")
+    if conflicts and not getattr(args, "partial", False):
+        for c in conflicts:
+            print(PAINT.err(c))
+        print(PAINT.err(f"aborted: {len(conflicts)} conflict(s), nothing changed "
+                        f"(use --partial to link the rest)"))
+        return 1
+    rc = 1 if conflicts else 0
+    for tname, tdir in targets.items():
+        for name, src in sorted(skills.items()):
+            result = link_one(src, tdir / name, args.dry_run, args.force)
+            shown = PAINT.err(result) if result.startswith("CONFLICT") else \
+                PAINT.ok(result) if result in ("linked", "repointed") else PAINT.dim(result)
+            print(f"{'[dry-run] ' if args.dry_run else ''}{tname}: {name} -> {shown}")
+            if result.startswith(("CONFLICT", "ERROR")):
+                rc = 1
+    return rc
+
+
+def cmd_prune(args) -> int:
+    """Remove only stale links: into the repo, but skill gone/renamed."""
+    paint_for(args)
+    repo = expand_path(args.repo)
+    skills, errors = discover(repo)
+    if errors:
+        for e in errors:
+            print(PAINT.err(f"error: {e}"), file=sys.stderr)
+        return 2
+    repo_r = repo.resolve()
+    removed = 0
+    for tname, tdir in selected_targets(args).items():
+        if not tdir.is_dir():
+            continue
+        for child in sorted(tdir.iterdir()):
+            if not child.is_symlink() or child.name in skills:
+                continue
+            only = set(getattr(args, "only", []) or [])
+            if only and child.name not in only:
+                continue
+            target = Path(os.readlink(child))
+            if not target.is_absolute():
+                target = child.parent / target
+            if repo_r in target.resolve().parents:
+                print(f"{'[dry-run] ' if args.dry_run else ''}{tname}: prune {child.name}")
+                removed += 1
+                if not args.dry_run:
+                    child.unlink()
+    if not removed:
+        print("no stale links")
+    return 0
+
+
+def cmd_sync(args) -> int:
+    """prune + link: make agent dirs match the repo exactly."""
+    rc = cmd_prune(args)
+    link_args = argparse.Namespace(**vars(args))
+    return cmd_link(link_args) or rc
+
+
+def cmd_unlink(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo).resolve()
+    for tname, tdir in selected_targets(args).items():
+        if not tdir.is_dir():
+            continue
+        for child in sorted(tdir.iterdir()):
+            if not child.is_symlink():
+                continue
+            target = Path(os.readlink(child))
+            if not target.is_absolute():
+                target = child.parent / target
+            target = target.resolve()
+            if repo in target.parents or target == repo:
+                print(f"{'[dry-run] ' if args.dry_run else ''}{tname}: unlink {child.name}")
+                if not args.dry_run:
+                    child.unlink()
+    return 0
+
+
+def collect_status(args):
+    repo = expand_path(args.repo)
+    skills, errors = discover(repo)
+    targets = selected_targets(args)
+    rows = []
+    for name, src in sorted(skills.items()):
+        rows.append({"name": name, "source": src.parent.name, "path": str(src),
+                     "targets": {t: state_of(src, d / name)
+                                 for t, d in targets.items()}})
+    stale = []
+    repo_r = repo.resolve()
+    for tname, tdir in targets.items():
+        if not tdir.is_dir():
+            continue
+        for child in sorted(tdir.iterdir()):
+            if child.is_symlink() and child.name not in skills:
+                target = Path(os.readlink(child))
+                if not target.is_absolute():
+                    target = (child.parent / target).resolve()
+                if repo_r in target.parents:
+                    stale.append({"target": tname, "name": child.name,
+                                  "points_to": str(target)})
+    return repo, skills, errors, targets, rows, stale
+
+
+def cmd_status(args) -> int:
+    paint_for(args)
+    repo, skills, errors, targets, rows, stale = collect_status(args)
+    if args.json:
+        print(json.dumps({"repo": str(repo), "exists": repo.is_dir(),
+                          "errors": errors, "skills": rows, "stale": stale},
+                         indent=2))
+        return 2 if errors else 0
+    print(f"repo: {repo} ({'exists' if repo.is_dir() else PAINT.err('MISSING')})")
+    print(PAINT.dim("agents: " + ", ".join(f"{t}={d}" for t, d in targets.items())))
+    for e in errors:
+        print(PAINT.err(f"error: {e}"))
+    width = max([len(r["name"]) for r in rows], default=0)
+    for r in rows:
+        states = []
+        for t, s in r["targets"].items():
+            paint = {"linked": PAINT.ok, "missing": PAINT.warn}.get(s, PAINT.err)
+            states.append(f"{t}={paint(s)}")
+        print(f"  {r['name']:<{width}} [{r['source']}] {' '.join(states)}")
+    if not rows:
+        print("  (no skills)")
+    for s in stale:
+        print(PAINT.warn(f"  stale: {s['target']}/{s['name']} -> "
+                         f"{s['points_to']} (run unlink)"))
+    if errors:
+        return 2
+    abnormal = stale or not repo.is_dir() or any(
+        v != "linked" for r in rows for v in r["targets"].values())
+    return 1 if abnormal else 0
+
+
+def _list(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo)
+    skills, errors = discover(repo)
+    if args.json:
+        print(json.dumps([{"name": n, "source": s.parent.name, "path": str(s)}
+                          for n, s in sorted(skills.items())], indent=2))
+    else:
+        for name, src in sorted(skills.items()):
+            print(f"{name}\t{src.parent.name}\t{src}")
+    for e in errors:
+        print(PAINT.err(f"error: {e}"), file=sys.stderr)
+    return 2 if errors else 0
+
+
+# ---------------------------------------------------------------- adopt
+def classify(skill_dir: Path, forced_mine: set, forced_vendor: set) -> tuple:
+    """Heuristic mine/vendor split; returns (source, reason)."""
+    if skill_dir.name in forced_vendor:
+        return "vendor", "--vendor"
+    if skill_dir.name in forced_mine:
+        return "mine", "--mine"
+    for child in skill_dir.iterdir():
+        if child.is_file() and child.name.lower().startswith(
+                ("license", "licence", "notice", "copying")):
+            return "vendor", "license file present"
+    if (skill_dir / ".git").exists():
+        return "vendor", "own .git checkout"
+    meta = parse_frontmatter(skill_dir / "SKILL.md")
+    for key in ("source", "url", "homepage", "repository"):
+        if meta.get(key):
+            return "vendor", f"frontmatter {key}: {meta[key]}"
+    return "mine", "no upstream markers"
+
+
+def scan_adoptable(targets: dict, repo: Path):
+    """Yield (agent_label, skill_dir) for real skill dirs in agent folders.
+
+    Handles one level of category nesting (e.g. Hermes category/skill).
+    Symlinks, the repo itself, and known bookkeeping dirs are skipped.
+    """
+    repo_r = repo.resolve()
+    seen_real = set()
+    for tname, tdir in targets.items():
+        if not tdir.is_dir():
+            continue
+        candidates = []
+        for child in sorted(tdir.iterdir()):
+            if child.name in SKIP_NAMES or child.name.startswith(".") or ".bak-" in child.name:
+                continue
+            if child.is_symlink() or not child.is_dir():
+                continue
+            if (child / "SKILL.md").is_file():
+                candidates.append(child)
+            else:  # category folder?
+                try:
+                    grandchildren = sorted(child.iterdir())
+                except OSError:
+                    grandchildren = []
+                candidates += [g for g in grandchildren
+                               if g.is_dir() and not g.is_symlink()
+                               and g.name not in SKIP_NAMES
+                               and not g.name.startswith(".")
+                               and ".bak-" not in g.name
+                               and (g / "SKILL.md").is_file()]
+        for cand in candidates:
+            real = cand.resolve()
+            if repo_r in real.parents or real == repo_r or real in seen_real:
+                continue
+            seen_real.add(real)
+            yield tname, cand
+
+
+def cmd_adopt(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo)
+    if not args.dry_run:
+        for sub in SOURCES:
+            (repo / sub).mkdir(parents=True, exist_ok=True)
+    targets = selected_targets(args)
+    forced_mine, forced_vendor = set(args.mine or []), set(args.vendor or [])
+    plan = list(scan_adoptable(targets, repo))
+    if args.only:
+        wanted = set(args.only)
+        plan = [(t, d) for t, d in plan if d.name in wanted]
+    if args.only and not plan:
+        print(PAINT.err("error: --only matched nothing: " + ", ".join(args.only)),
+              file=sys.stderr)
+        return 1
+    if not plan:
+        print("nothing to adopt: no unmanaged real skill directories found in "
+              + ", ".join(str(d) for d in targets.values()))
+        return 0
+    # Preflight: never create a mine/vendor duplicate.
+    existing, _ = discover(repo)
+    rc = 0
+    for tname, src_dir in plan:
+        source, reason = classify(src_dir, forced_mine, forced_vendor)
+        dest = repo / source / src_dir.name
+        label = f"{tname}: {src_dir.name} -> {source}/ ({reason})"
+        other = repo / ("vendor" if source == "mine" else "mine") / src_dir.name
+        if os.path.lexists(other):
+            print(f"{label}: {PAINT.err(f'CONFLICT already exists in {other.parent.name}/, skipped')}")
+            rc = 1
+            continue
+        if dest.exists():
+            if tree_hash(dest) == tree_hash(src_dir):
+                action = "already in repo, identical; replace with symlink"
+                if not args.dry_run:
+                    backup = unique_backup(src_dir)
+                    src_dir.rename(backup)
+                    src_dir.symlink_to(dest.resolve(), target_is_directory=True)
+                print(f"{'[dry-run] ' if args.dry_run else ''}{label}: {PAINT.dim(action)}")
+            else:
+                print(f"{label}: {PAINT.err('CONFLICT different copy already in repo, skipped')}")
+                rc = 1
+            continue
+        if args.dry_run:
+            print(f"[dry-run] {label}: would move + symlink back")
+            continue
+        shutil.move(str(src_dir), str(dest))
+        try:
+            src_dir.symlink_to(dest.resolve(), target_is_directory=True)
+        except OSError as exc:
+            shutil.move(str(dest), str(src_dir))  # rollback
+            print(f"{label}: {PAINT.err(f'ERROR could not symlink back ({exc}); restored')}")
+            rc = 1
+            continue
+        print(f"{label}: {PAINT.ok('adopted, symlink left behind')}")
+    if args.link and not args.dry_run and rc == 0:
+        print(PAINT.dim("linking into all selected agents…"))
+        link_args = argparse.Namespace(**vars(args))
+        link_args.force = False
+        link_args.only = []
+        link_args.exclude = []
+        link_args.partial = True
+        return cmd_link(link_args)
+    return rc
+
+
+# ---------------------------------------------------------------- doctor
+def cmd_new(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo)
+    name = args.name.strip()
+    reserved = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)
+            or name.casefold() in reserved):
+        print(PAINT.err(f"error: invalid skill name {name!r} "
+                        f"(letters/digits/._- only)"), file=sys.stderr)
+        return 2
+    if args.description and ("\n" in args.description or "\r" in args.description):
+        print(PAINT.err("error: --description must be one line"), file=sys.stderr)
+        return 2
+    if False:
+        print(PAINT.err(f"error: invalid skill name {name!r}"), file=sys.stderr)
+        return 2
+    skills, _ = discover(repo)
+    if name in skills:
+        print(PAINT.err(f"error: skill {name!r} already exists at {skills[name]}"),
+              file=sys.stderr)
+        return 1
+    source = "vendor" if args.vendor else "mine"
+    dest = repo / source / name
+    if dest.exists():
+        print(PAINT.err(f"error: {dest} already exists"), file=sys.stderr)
+        return 1
+    dest.mkdir(parents=True)
+    desc = args.description or f"TODO: when should an agent use {name}?"
+    (dest / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {desc}\n---\n\n# {name}\n\n"
+        "TODO: instructions, steps, and pitfalls.\n", encoding="utf-8")
+    print(PAINT.ok(f"created {dest}/SKILL.md"))
+    print(PAINT.dim("next: edit it, then agent-skills-sync link"))
+    return 0
+
+
+def cmd_remove(args) -> int:
+    """Move a skill to repo/.trash/<ts>-<name> and unlink it. Never deletes."""
+    paint_for(args)
+    repo = expand_path(args.repo)
+    skills, errors = discover(repo)
+    if errors:
+        for e in errors:
+            print(PAINT.err(f"error: {e}"), file=sys.stderr)
+        return 2
+    if args.name not in skills:
+        print(PAINT.err(f"error: no skill {args.name!r} in repo"), file=sys.stderr)
+        return 1
+    src = skills[args.name]
+    if repo.resolve() not in src.resolve().parents:
+        print(PAINT.err(f"error: {src} is outside the repo; refusing"), file=sys.stderr)
+        return 1
+    if (repo / ".trash").is_symlink():
+        print(PAINT.err("error: repo/.trash is a symlink; refusing"), file=sys.stderr)
+        return 1
+    trash = repo / ".trash" / (datetime.now().strftime("%Y%m%d%H%M%S") + "-" + args.name)
+    i = 1
+    while os.path.lexists(trash):
+        i += 1
+        trash = trash.with_name(trash.name + f"-{i}")
+    if args.dry_run:
+        print(f"[dry-run] would move {src} -> {trash} and unlink")
+        return 0
+    trash.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(src), str(trash))
+    print(f"moved {args.name} -> {trash} (recover by moving it back)")
+    unlink_args = argparse.Namespace(**vars(args))
+    unlink_args.dry_run = False
+    return cmd_unlink(unlink_args)
+
+
+def cmd_doctor(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo)
+    config = load_config(args)
+    checks = []  # (level, message)  level: ok|warn|error
+
+    def add(level, msg):
+        checks.append({"level": level, "message": msg})
+
+    add("ok" if repo.is_dir() else "error",
+        f"repo {'exists' if repo.is_dir() else 'MISSING'}: {repo}")
+    for sub in SOURCES:
+        add("ok" if (repo / sub).is_dir() else "warn",
+            f"{sub}/ {'present' if (repo / sub).is_dir() else 'missing (run init)'}")
+    if shutil.which("git"):
+        inside = subprocess.run(["git", "-C", str(repo), "rev-parse",
+                                 "--is-inside-work-tree"],
+                                capture_output=True, text=True)
+        if inside.returncode == 0:
+            dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"],
+                                   capture_output=True, text=True).stdout.strip()
+            add("warn" if dirty else "ok",
+                "git repo, " + ("uncommitted changes" if dirty else "clean"))
+            remote = subprocess.run(["git", "-C", str(repo), "remote"],
+                                    capture_output=True, text=True).stdout.strip()
+            add("ok" if remote else "warn",
+                f"git remote: {remote or 'none (cross-machine sync needs one)'}")
+        else:
+            add("warn", "repo is not a git checkout (run init --git)")
+    else:
+        add("warn", "git not on PATH; cross-machine sync unavailable")
+
+    skills, errors = discover(repo)
+    for e in errors:
+        add("error", e)
+    add("ok" if skills else "warn", f"{len(skills)} skill(s) in repo")
+    for name, src in sorted(skills.items()):
+        meta = parse_frontmatter(src / "SKILL.md")
+        if not meta:
+            add("warn", f"{name}: SKILL.md has no frontmatter (name/description)")
+        else:
+            if meta.get("name") and meta["name"] != name:
+                add("warn", f"{name}: frontmatter name is {meta['name']!r}")
+            if not meta.get("description"):
+                add("warn", f"{name}: frontmatter has no description")
+        if src.parent.name == "vendor" and not any(
+                src.glob(p) for p in ("LICENSE*", "LICENCE*", "NOTICE*")):
+            add("warn", f"{name}: vendor skill without a license file")
+
+    detected = [n for n in all_agent_names(config) if agent_detected(n, config)]
+    add("ok" if detected else "warn",
+        "agents detected: " + (", ".join(detected) or "none"))
+    _, _, _, targets, rows, stale = collect_status(args)
+    for r in rows:
+        for t, s in r["targets"].items():
+            if s != "linked":
+                add("warn" if s == "missing" else "error",
+                    f"{r['name']} in {t}: {s}")
+    for s in stale:
+        add("warn", f"stale link {s['target']}/{s['name']} -> {s['points_to']}")
+    unmanaged = list(scan_adoptable(targets, repo))
+    if unmanaged:
+        add("warn", f"{len(unmanaged)} unmanaged skill dir(s) in agent folders "
+                    f"(run adopt): " + ", ".join(d.name for _, d in unmanaged))
+
+    errors_n = sum(c["level"] == "error" for c in checks)
+    warns_n = sum(c["level"] == "warn" for c in checks)
+    if args.json:
+        print(json.dumps({"checks": checks, "errors": errors_n,
+                          "warnings": warns_n}, indent=2))
+    else:
+        icon = {"ok": PAINT.ok("✓"), "warn": PAINT.warn("!"),
+                "error": PAINT.err("✗")}
+        for c in checks:
+            print(f"  {icon[c['level']]} {c['message']}")
+        summary = f"{errors_n} error(s), {warns_n} warning(s)"
+        print(PAINT.err(summary) if errors_n else
+              PAINT.warn(summary) if warns_n else PAINT.ok(summary + " — all good"))
+    return 1 if errors_n or (getattr(args, "strict", False) and warns_n) else 0
+
+
+REPO_README = """# My skills repo
+
+Single source of truth for my AI agent skills.
+
+- `mine/` — skills I wrote
+- `vendor/` — skills collected from elsewhere (keep their licenses)
+
+## New machine
+
+```sh
+git clone <this-repo-url> ~/.agents/skills-repo
+agent-skills-sync link        # auto-detects Claude/Codex/Cursor/Hermes/Grok/…
+# no CLI? ./link.sh does the same with plain ln -s
+```
+
+## Sync after editing on another machine
+
+```sh
+agent-skills-sync pull        # git pull --ff-only, then re-link
+agent-skills-sync push -m "what changed"
+```
+
+## Add / remove / adopt a skill
+
+Add: create `mine/<name>/SKILL.md`, run `agent-skills-sync link`, commit, push.
+Remove: `agent-skills-sync remove <name>` (moves to .trash/, unlinks), commit, push.
+Prune stale links after renames: `agent-skills-sync prune`.
+Adopt: `agent-skills-sync adopt --dry-run` finds unmanaged skills already sitting
+in agent folders, classifies them mine/vendor, moves them here and leaves
+symlinks behind. `agent-skills-sync doctor` checks the whole setup.
+"""
+
+REPO_AGENTS = """# Agent instructions for this repo
+
+Read README.md first.
+
+- The canonical copy of every skill lives here (`mine/` or `vendor/`).
+  Agent skill directories (~/.claude/skills, ~/.agents/skills,
+  ~/.hermes/skills, ~/.grok/skills, …) only contain symlinks into this
+  repo. Never edit through a symlink target outside this repo, and never
+  replace a symlink with a copy.
+- After adding/removing a skill, run `agent-skills-sync link` (and
+  `agent-skills-sync unlink` for removals), then commit with a clear message.
+- Run `agent-skills-sync doctor` when something looks off; run
+  `agent-skills-sync adopt --dry-run` before adopting unmanaged skills.
+- Do not overwrite a real directory in an agent skills folder; report
+  the conflict instead.
+- `vendor/` skills keep their upstream license files untouched.
+"""
+
+LINK_SH = """#!/bin/sh
+# Link every skill in this repo into detected agent skill dirs.
+# Uses the Agent Skills Sync CLI when available; falls back to plain ln -s.
+set -eu
+REPO="$(cd "$(dirname "$0")" && pwd)"
+if command -v agent-skills-sync >/dev/null 2>&1; then
+  exec agent-skills-sync --repo "$REPO" link "$@"
+elif command -v skill-sync >/dev/null 2>&1; then
+  exec skill-sync --repo "$REPO" link "$@"
+fi
+# Fallback (simplified): only --dry-run is understood.
+DRY=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY=1 ;;
+    *) echo "link.sh fallback: unsupported option $arg (install agent-skills-sync)" >&2; exit 2 ;;
+  esac
+done
+RC=0
+homes=""
+for home in .claude .agents .cursor .copilot .gemini .hermes .grok; do
+  [ -d "$HOME/$home" ] && homes="$homes $home"
+done
+[ -n "$homes" ] || homes=" .claude .agents"
+for home in $homes; do
+  target="$HOME/$home/skills"
+  mkdir -p "$target"
+  for src in "$REPO"/mine/*/ "$REPO"/vendor/*/; do
+    [ -f "${src}SKILL.md" ] || continue
+    name="$(basename "$src")"
+    dest="$target/$name"
+    if [ -L "$dest" ]; then
+      [ "$(readlink "$dest")" = "${src%/}" ] && continue
+      echo "conflict: $dest -> $(readlink "$dest")" >&2; RC=1; continue
+    fi
+    if [ -e "$dest" ]; then echo "conflict: $dest exists" >&2; RC=1; continue; fi
+    if [ "$DRY" = 1 ]; then echo "[dry-run] would link $dest"; continue; fi
+    ln -s "${src%/}" "$dest" && echo "linked $dest"
+  done
+done
+exit $RC
+"""
+
+
+def cmd_init(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.path or args.repo)
+    for sub in SOURCES:
+        (repo / sub).mkdir(parents=True, exist_ok=True)
+        keep = repo / sub / ".gitkeep"
+        if not os.path.lexists(keep):
+            keep.write_text("", encoding="utf-8")
+    for name, content in (("README.md", REPO_README), ("AGENTS.md", REPO_AGENTS),
+                          ("link.sh", LINK_SH),
+                          (".gitignore", ".trash/\n*.bak-*/\n__pycache__/\n.env*\n")):
+        path = repo / name
+        if os.path.lexists(path) and not args.force:
+            print(f"keep existing {path}")
+        else:
+            if os.path.lexists(path):
+                backup = unique_backup(path)
+                path.rename(backup)
+                print(f"backed up {path} -> {backup.name}")
+            path.write_text(content, encoding="utf-8", newline="\n")
+            print(f"wrote {path}")
+            if name == "link.sh":
+                os.chmod(path, 0o755)
+    if args.git and not (repo / ".git").exists():
+        rc = subprocess.run(["git", "init", "-q", str(repo)]).returncode
+        print("git initialized" if rc == 0 else
+              PAINT.err("warning: git init failed"))
+    print(PAINT.ok(f"repo ready: {repo}"))
+    print(PAINT.dim("next: agent-skills-sync adopt --dry-run   # harvest existing skills\n"
+                    "      agent-skills-sync link              # link into detected agents\n"
+                    "      agent-skills-sync doctor            # verify"))
+    return 0
+
+
+def git(repo: Path, *argv: str) -> int:
+    return subprocess.run(["git", "-C", str(repo), *argv]).returncode
+
+
+def cmd_pull(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo)
+    if args.dry_run:
+        print("[dry-run] would git pull --ff-only, then link:")
+        return cmd_link(args)
+    rc = git(repo, "pull", "--ff-only")
+    return cmd_link(args) if rc == 0 else rc
+
+
+SECRET_HINTS = (".env", "id_rsa", "id_ed25519", "credentials", ".pem",
+                ".key", "token", "auth.json", ".aws/", "secret", ".trash/")
+
+def cmd_push(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo)
+    top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True)
+    if top.returncode != 0:
+        print(PAINT.err(f"error: {repo} is not a git checkout"), file=sys.stderr)
+        return 1
+    if Path(top.stdout.strip()).resolve() != repo.resolve():
+        print(PAINT.err(f"error: repo {repo} is inside git repo "
+                        f"{top.stdout.strip()}; refusing to push the parent"),
+              file=sys.stderr)
+        return 1
+    nested = [str(p) for p in repo.glob("*/*/.git")]
+    if nested and not args.yes:
+        print(PAINT.err("error: nested .git inside skills (would push as "
+                        "gitlink, content lost on clone): " + ", ".join(nested)),
+              file=sys.stderr)
+        return 1
+    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"],
+                            capture_output=True, text=True).stdout.strip()
+    print(status or "(clean)")
+    suspicious = [ln for ln in status.splitlines()
+                  if any(h in ln.lower() for h in SECRET_HINTS)]
+    if suspicious and not args.yes:
+        print(PAINT.err("error: possible secrets in changes; review, then "
+                        "re-run with --yes if intentional:"), file=sys.stderr)
+        for ln in suspicious:
+            print(f"  {ln}", file=sys.stderr)
+        return 1
+    if git(repo, "add", "-A"):
+        return 1
+    staged = subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--quiet"])
+    if staged.returncode != 0:
+        if git(repo, "commit", "-m", args.message):
+            return 1
+    else:
+        print("nothing to commit")
+    return git(repo, "push")
+
+
+# ---------------------------------------------------------------- i18n
+# CLI help in English / 简体中文 / 한국어. Select with --lang en|zh|ko,
+# env AGENT_SKILLS_SYNC_LANG (legacy SKILL_SYNC_LANG), or the locale
+# (LANGUAGE / LC_ALL / LANG). Command names and flags stay English.
+HELP = {
+ "en": {
+  "description": "Agent Skills Sync: one canonical skills repo, symlinked into every agent, synced across machines with Git.",
+  "version": "show version and exit",
+  "repo": "canonical skills repo (env AGENT_SKILLS_SYNC_REPO)",
+  "config": "config JSON (default ~/.config/agent-skills-sync/config.json)",
+  "color": "colour output: auto, always or never",
+  "lang": "help language: en, zh (简体中文) or ko (한국어)",
+  "agent": "agent name(s), comma-separated, repeatable (claude, codex, deepseek, cursor, copilot, gemini, hermes, grok, opencode, or config-defined)",
+  "all_agents": "target every known agent, detected or not",
+  "target": "legacy compatibility shortcut",
+  "claude_dir": "specify Claude skills dir",
+  "codex_dir": "specify Codex skills dir",
+  "agent_dir": "specify/add an agent dir",
+  "extra_dir": "additional skills directory (repeatable)",
+  "init": "create a skills repo skeleton",
+  "git": "also git init",
+  "init_force": "overwrite README/AGENTS/link.sh",
+  "agents": "list known agents and detection state",
+  "link": "symlink all skills into agent dirs",
+  "dry_run": "preview only; change nothing",
+  "link_force": "repoint wrong symlinks; back up real paths to .bak-<ts>",
+  "only_link": "only link this skill (repeatable)",
+  "exclude": "never link this skill (repeatable)",
+  "partial": "link non-conflicting skills even if others conflict",
+  "prune": "remove stale links (skill gone/renamed)",
+  "sync": "prune stale links, then link everything",
+  "unlink": "remove symlinks that point into the repo",
+  "adopt": "harvest unmanaged skills from agent folders",
+  "only_adopt": "only adopt this skill name (repeatable)",
+  "mine": "force-classify as mine (repeatable)",
+  "vendor_force": "force-classify as vendor (repeatable)",
+  "adopt_link": "after adopting, link into all selected agents",
+  "new": "scaffold a new skill in mine/ (or vendor/)",
+  "remove": "move a skill to repo/.trash and unlink it",
+  "status": "show link state per skill/agent",
+  "doctor": "diagnose repo, links, agents, frontmatter",
+  "strict": "exit non-zero on warnings too (for CI)",
+  "list": "list skills in the repo",
+  "pull": "git pull --ff-only, then re-link",
+  "push": "git add -A, commit, push",
+  "yes": "push even if possible secret files are in the changes",
+  "json": "output JSON",
+  "new_vendor": "create in vendor/ instead of mine/",
+  "description_opt": "skill description for the frontmatter",
+  "message": "commit message",
+ },
+ "zh": {
+  "description": "Agent Skills Sync：一个技能仓库本尊，软链接到每个 Agent，Git 跨电脑同步。",
+  "version": "显示版本并退出",
+  "repo": "技能仓库本尊路径（环境变量 AGENT_SKILLS_SYNC_REPO）",
+  "config": "配置 JSON（默认 ~/.config/agent-skills-sync/config.json）",
+  "color": "彩色输出：auto、always 或 never",
+  "lang": "帮助语言：en、zh（简体中文）或 ko（한국어）",
+  "agent": "Agent 名称，逗号分隔，可重复（claude、codex、deepseek、cursor、copilot、gemini、hermes、grok、opencode，或配置自定义）",
+  "all_agents": "以所有已知 Agent 为目标，不论是否检测到",
+  "target": "旧版兼容快捷选项",
+  "claude_dir": "指定 Claude 技能目录",
+  "codex_dir": "指定 Codex 技能目录",
+  "agent_dir": "指定/新增一个 Agent 目录",
+  "extra_dir": "额外技能目录（可重复）",
+  "init": "创建技能仓库骨架",
+  "git": "同时执行 git init",
+  "init_force": "覆盖 README/AGENTS/link.sh",
+  "agents": "列出已知 Agent 与检测状态",
+  "link": "把全部技能软链接到各 Agent 目录",
+  "dry_run": "只预览，不做任何改动",
+  "link_force": "重指错误软链接；真实路径先备份为 .bak-<timestamp>",
+  "only_link": "只链接这个技能（可重复）",
+  "exclude": "永不链接这个技能（可重复）",
+  "partial": "有冲突时也链接无冲突的技能",
+  "prune": "删除失效链接（技能已删/改名）",
+  "sync": "先清失效链接，再链接全部",
+  "unlink": "删除指向仓库的软链接",
+  "adopt": "收编各 Agent 目录里未管理的技能",
+  "only_adopt": "只收编这个技能名称（可重复）",
+  "mine": "强制分类为 mine（可重复）",
+  "vendor_force": "强制分类为 vendor（可重复）",
+  "adopt_link": "收编后链接到所有选定 Agent",
+  "new": "在 mine/（或 vendor/）新建技能骨架",
+  "remove": "把技能移到 repo/.trash/ 并解除链接",
+  "status": "显示每个技能/Agent 的链接状态",
+  "doctor": "诊断仓库、链接、Agent 与 frontmatter",
+  "strict": "有警告也以非零退出码退出（供 CI）",
+  "list": "列出仓库里的技能",
+  "pull": "git pull --ff-only，然后重新链接",
+  "push": "git add -A、提交、推送",
+  "yes": "即使变更含疑似敏感文件也推送",
+  "json": "以 JSON 输出",
+  "new_vendor": "建在 vendor/ 而非 mine/",
+  "description_opt": "frontmatter 里的技能描述",
+  "message": "提交信息",
+ },
+ "ko": {
+  "description": "Agent Skills Sync: 하나의 스킬 저장소 원본을 모든 에이전트에 심볼릭 링크하고 Git으로 동기화합니다.",
+  "version": "버전을 표시하고 종료",
+  "repo": "스킬 저장소 원본 경로 (환경 변수 AGENT_SKILLS_SYNC_REPO)",
+  "config": "설정 JSON (기본값 ~/.config/agent-skills-sync/config.json)",
+  "color": "색상 출력: auto, always 또는 never",
+  "lang": "도움말 언어: en, zh(简体中文) 또는 ko(한국어)",
+  "agent": "에이전트 이름, 쉼표 구분, 반복 가능 (claude, codex, deepseek, cursor, copilot, gemini, hermes, grok, opencode, 또는 설정 정의)",
+  "all_agents": "탐지 여부와 관계없이 모든 에이전트를 대상으로 함",
+  "target": "레거시 단축 옵션",
+  "claude_dir": "Claude 스킬 디렉터리 지정",
+  "codex_dir": "Codex 스킬 디렉터리 지정",
+  "agent_dir": "에이전트 디렉터리 지정/추가",
+  "extra_dir": "추가 스킬 디렉터리 (반복 가능)",
+  "init": "스킬 저장소 골격 생성",
+  "git": "git init도 실행",
+  "init_force": "README/AGENTS/link.sh 덮어쓰기",
+  "agents": "알려진 에이전트와 탐지 상태 나열",
+  "link": "모든 스킬을 에이전트 디렉터리에 심볼릭 링크",
+  "dry_run": "미리보기만 하고 아무것도 변경하지 않음",
+  "link_force": "잘못된 링크 재지정; 실제 경로는 .bak-<timestamp>으로 백업",
+  "only_link": "이 스킬만 링크 (반복 가능)",
+  "exclude": "이 스킬은 절대 링크하지 않음 (반복 가능)",
+  "partial": "충돌이 있어도 충돌 없는 스킬은 링크",
+  "prune": "유효하지 않은 링크 제거 (스킬 삭제/이름 변경)",
+  "sync": "유효하지 않은 링크를 지운 뒤 모두 링크",
+  "unlink": "저장소를 가리키는 심볼릭 링크 제거",
+  "adopt": "에이전트 폴더의 미관리 스킬 가져오기",
+  "only_adopt": "이 스킬 이름만 가져오기 (반복 가능)",
+  "mine": "mine으로 강제 분류 (반복 가능)",
+  "vendor_force": "vendor로 강제 분류 (반복 가능)",
+  "adopt_link": "수집 후 선택한 모든 에이전트에 링크",
+  "new": "mine/(또는 vendor/)에 새 스킬 골격 생성",
+  "remove": "스킬을 repo/.trash/로 옮기고 링크 해제",
+  "status": "스킬/에이전트별 링크 상태 표시",
+  "doctor": "저장소, 링크, 에이전트, frontmatter 진단",
+  "strict": "경고 시에도 0이 아닌 코드로 종료 (CI용)",
+  "list": "저장소의 스킬 나열",
+  "pull": "git pull --ff-only 후 다시 링크",
+  "push": "git add -A, 커밋, 푸시",
+  "yes": "비밀 파일로 의심되는 변경이 있어도 푸시",
+  "json": "JSON으로 출력",
+  "new_vendor": "mine/ 대신 vendor/에 생성",
+  "description_opt": "frontmatter의 스킬 설명",
+  "message": "커밋 메시지",
+ },
+}
+
+
+def normalize_lang(value):
+    if not value:
+        return None
+    v = str(value).strip().lower().replace("_", "-").split(":")[0].split(".")[0]
+    for code in ("zh", "ko", "en"):
+        if v == code or v.startswith(code + "-"):
+            return code
+    return None
+
+
+def detect_lang(argv=None) -> str:
+    args = list(sys.argv[1:] if argv is None else argv)
+    chosen = None
+    for i, a in enumerate(args):
+        if a == "--lang" and i + 1 < len(args):
+            chosen = args[i + 1]  # last occurrence wins, like argparse
+        elif a.startswith("--lang="):
+            chosen = a.split("=", 1)[1]
+    if chosen is not None:
+        return normalize_lang(chosen) or "en"
+    for var in ("AGENT_SKILLS_SYNC_LANG", "SKILL_SYNC_LANG"):
+        lang = normalize_lang(os.environ.get(var))
+        if lang:
+            return lang
+    lc_all = os.environ.get("LC_ALL", "").strip()
+    if lc_all:
+        # LC_ALL overrides LANGUAGE/LANG; C/POSIX (and unsupported
+        # locales) mean English help.
+        return normalize_lang(lc_all) or "en"
+    for item in os.environ.get("LANGUAGE", "").split(":"):
+        lang = normalize_lang(item)
+        if lang:
+            return lang
+    return normalize_lang(os.environ.get("LANG")) or "en"
+
+
+def lang_arg(value):
+    lang = normalize_lang(value)
+    if lang is None:
+        raise argparse.ArgumentTypeError(
+            f"unsupported language {value!r} (use en, zh or ko)")
+    return lang
+
+
+
+def main(argv=None) -> int:
+    lang = detect_lang(argv)
+    h = HELP[lang].__getitem__
+    p = argparse.ArgumentParser(prog="agent-skills-sync", allow_abbrev=False,
+                                description=h("description"))
+    p.add_argument("--version", action="version", help=h("version"),
+                   version=f"Agent Skills Sync {__version__} (agent-skills-sync)")
+    p.add_argument("--lang", type=lang_arg, default=lang, help=h("lang"),
+                   metavar="{en,zh,ko}")
+    p.add_argument("--repo", default=str(default_repo()), help=h("repo"))
+    p.add_argument("--config", help=h("config"))
+    p.add_argument("--color", choices=["auto", "always", "never"],
+                   default="auto", help=h("color"))
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def target_args(sp):
+        sp.add_argument("--agent", action="append", default=[],
+                        help=h("agent"))
+        sp.add_argument("--all-agents", action="store_true",
+                        help=h("all_agents"))
+        sp.add_argument("--target", choices=["claude", "codex", "both"],
+                        help=h("target"))
+        sp.add_argument("--claude-dir", help=h("claude_dir"))
+        sp.add_argument("--codex-dir", help=h("codex_dir"))
+        sp.add_argument("--agent-dir", action="append", default=[],
+                        metavar="NAME=PATH", help=h("agent_dir"))
+        sp.add_argument("--extra-dir", action="append", default=[],
+                        help=h("extra_dir"))
+
+    sp = sub.add_parser("init", help=h("init"), allow_abbrev=False)
+    sp.add_argument("path", nargs="?")
+    sp.add_argument("--git", action="store_true", help=h("git"))
+    sp.add_argument("--force", action="store_true",
+                    help=h("init_force"))
+    sp.set_defaults(fn=cmd_init)
+
+    sp = sub.add_parser("agents", help=h("agents"), allow_abbrev=False)
+    sp.add_argument("--json", action="store_true", help=h("json"))
+    sp.set_defaults(fn=cmd_agents)
+
+    sp = sub.add_parser("link", help=h("link"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("--dry-run", action="store_true", help=h("dry_run"))
+    sp.add_argument("--force", action="store_true",
+                    help=h("link_force"))
+    sp.add_argument("--only", action="append", default=[],
+                    help=h("only_link"))
+    sp.add_argument("--exclude", action="append", default=[],
+                    help=h("exclude"))
+    sp.add_argument("--partial", action="store_true",
+                    help=h("partial"))
+    sp.set_defaults(fn=cmd_link)
+
+    sp = sub.add_parser("prune", help=h("prune"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("--dry-run", action="store_true", help=h("dry_run"))
+    sp.set_defaults(fn=cmd_prune)
+
+    sp = sub.add_parser("sync", help=h("sync"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("--dry-run", action="store_true", help=h("dry_run"))
+    sp.add_argument("--force", action="store_true", help=h("link_force"))
+    sp.add_argument("--only", action="append", default=[], help=h("only_link"))
+    sp.add_argument("--exclude", action="append", default=[], help=h("exclude"))
+    sp.add_argument("--partial", action="store_true", help=h("partial"))
+    sp.set_defaults(fn=cmd_sync)
+
+    sp = sub.add_parser("unlink", help=h("unlink"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("--dry-run", action="store_true", help=h("dry_run"))
+    sp.set_defaults(fn=cmd_unlink)
+
+    sp = sub.add_parser("adopt", help=h("adopt"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("--dry-run", action="store_true", help=h("dry_run"))
+    sp.add_argument("--only", action="append", default=[],
+                    help=h("only_adopt"))
+    sp.add_argument("--mine", action="append", default=[],
+                    help=h("mine"))
+    sp.add_argument("--vendor", action="append", default=[],
+                    help=h("vendor_force"))
+    sp.add_argument("--link", action="store_true",
+                    help=h("adopt_link"))
+    sp.set_defaults(fn=cmd_adopt)
+
+    sp = sub.add_parser("new", help=h("new"), allow_abbrev=False)
+    sp.add_argument("name")
+    sp.add_argument("--vendor", action="store_true", help=h("new_vendor"))
+    sp.add_argument("--description", help=h("description_opt"))
+    sp.set_defaults(fn=cmd_new)
+
+    sp = sub.add_parser("remove", help=h("remove"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("name")
+    sp.add_argument("--dry-run", action="store_true", help=h("dry_run"))
+    sp.set_defaults(fn=cmd_remove)
+
+    sp = sub.add_parser("status", help=h("status"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("--json", action="store_true", help=h("json"))
+    sp.set_defaults(fn=cmd_status)
+
+    sp = sub.add_parser("doctor", help=h("doctor"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("--json", action="store_true", help=h("json"))
+    sp.add_argument("--strict", action="store_true",
+                    help=h("strict"))
+    sp.set_defaults(fn=cmd_doctor)
+
+    sp = sub.add_parser("list", help=h("list"), allow_abbrev=False)
+    sp.add_argument("--json", action="store_true", help=h("json"))
+    sp.set_defaults(fn=_list)
+
+    sp = sub.add_parser("pull", help=h("pull"), allow_abbrev=False)
+    target_args(sp)
+    sp.add_argument("--dry-run", action="store_true", help=h("dry_run"))
+    sp.add_argument("--force", action="store_true", help=h("link_force"))
+    sp.set_defaults(fn=cmd_pull)
+
+    sp = sub.add_parser("push", help=h("push"), allow_abbrev=False)
+    sp.add_argument("-m", "--message", default="update skills",
+                    help=h("message"))
+    sp.add_argument("--yes", action="store_true",
+                    help=h("yes"))
+    sp.set_defaults(fn=cmd_push)
+
+    for sp in sub.choices.values():
+        sp.add_argument("--lang", type=lang_arg, default=argparse.SUPPRESS,
+                        help=argparse.SUPPRESS)
+        sp.add_argument("--repo", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        sp.add_argument("--config", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        sp.add_argument("--color", choices=["auto", "always", "never"],
+                        default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    args = p.parse_args(argv)
+    # Subcommand-level globals (agent-skills-sync link --repo X) win over
+    # pre-command ones; SUPPRESS defaults keep absent ones from clobbering.
+    try:
+        return args.fn(args)
+    except UsageError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except OSError as exc:
+        if (env_first("AGENT_SKILLS_SYNC_DEBUG", "SKILL_SYNC_DEBUG") or "").strip().lower() in ("1", "true", "yes"):
+            raise
+        hint = ""
+        if isinstance(exc, PermissionError) and os.name == "nt":
+            hint = " (Windows: enable Developer Mode or run elevated for symlinks)"
+        print(f"error: {exc}{hint}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
