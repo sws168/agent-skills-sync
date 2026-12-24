@@ -555,23 +555,28 @@ def cmd_sync(args) -> int:
     return cmd_link(link_args) or rc
 
 
-def cmd_unlink(args) -> int:
-    paint_for(args)
-    repo = expand_path(args.repo).resolve()
+def repo_links(args, repo: Path, skill: Path = None):
     for tname, tdir in selected_targets(args).items():
         if not tdir.is_dir():
             continue
         for child in sorted(tdir.iterdir()):
             if not child.is_symlink():
                 continue
-            target = Path(os.readlink(child))
-            if not target.is_absolute():
-                target = child.parent / target
-            target = target.resolve()
-            if repo in target.parents or target == repo:
-                print(f"{'[dry-run] ' if args.dry_run else ''}{tname}: unlink {child.name}")
-                if not args.dry_run:
-                    child.unlink()
+            target = child.resolve()
+            if skill is not None:
+                if target == skill:
+                    yield tname, child
+            elif repo in target.parents or target == repo:
+                yield tname, child
+
+
+def cmd_unlink(args) -> int:
+    paint_for(args)
+    repo = expand_path(args.repo).resolve()
+    for tname, child in repo_links(args, repo):
+        print(f"{'[dry-run] ' if args.dry_run else ''}{tname}: unlink {child.name}")
+        if not args.dry_run:
+            child.unlink()
     return 0
 
 
@@ -845,15 +850,17 @@ def cmd_remove(args) -> int:
     while os.path.lexists(trash):
         i += 1
         trash = trash.with_name(trash.name + f"-{i}")
+    links = list(repo_links(args, repo.resolve(), src.resolve()))
     if args.dry_run:
         print(f"[dry-run] would move {src} -> {trash} and unlink")
         return 0
     trash.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(src), str(trash))
     print(f"moved {args.name} -> {trash} (recover by moving it back)")
-    unlink_args = argparse.Namespace(**vars(args))
-    unlink_args.dry_run = False
-    return cmd_unlink(unlink_args)
+    for tname, child in links:
+        print(f"{tname}: unlink {child.name}")
+        child.unlink()
+    return 0
 
 
 def cmd_doctor(args) -> int:
@@ -1055,7 +1062,8 @@ def cmd_init(args) -> int:
                 backup = unique_backup(path)
                 path.rename(backup)
                 print(f"backed up {path} -> {backup.name}")
-            path.write_text(content, encoding="utf-8", newline="\n")
+            with path.open("w", encoding="utf-8", newline="\n") as handle:
+                handle.write(content)
             print(f"wrote {path}")
             if name == "link.sh":
                 os.chmod(path, 0o755)
