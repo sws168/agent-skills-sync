@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: CLI smoke test
+        if: runner.os != 'Windows'
+        run: |
+          python bin/agent-skills-sync --version
+          python bin/agent-skills-sync --help
+          python bin/agent-skills-sync --lang zh --help
+          python bin/agent-skills-sync --lang ko --help
+          python bin/skill-sync --version
+          ./install.sh --prefix "$RUNNER_TEMP/prefix"
+          "$RUNNER_TEMP/prefix/bin/agent-skills-sync" agents
+          "$RUNNER_TEMP/prefix/bin/skill-sync" --version
+          ./install.sh --prefix "$RUNNER_TEMP/prefix" --uninstall
+      - name: Shell syntax
+        if: runner.os != 'Windows'
+        run: sh -n install.sh
