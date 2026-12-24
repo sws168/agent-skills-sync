@@ -1320,6 +1320,11 @@ def lang_arg(value):
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     lang = detect_lang(argv)
     h = HELP[lang].__getitem__
     p = argparse.ArgumentParser(prog="agent-skills-sync", allow_abbrev=False,
