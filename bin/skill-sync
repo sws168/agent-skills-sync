@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Legacy alias: skill-sync was renamed to Agent Skills Sync.
+
+Kept so existing scripts keep working; forwards to agent-skills-sync
+next to this file.
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+target = Path(__file__).resolve().parent / "agent-skills-sync"
+if not target.is_file():
+    print(f"error: {target} not found; reinstall Agent Skills Sync "
+          f"(the skill-sync alias needs agent-skills-sync beside it)",
+          file=sys.stderr)
+    raise SystemExit(2)
+if os.name == "nt":
+    # execv on Windows spawns and exits; forward the exit code instead.
+    raise SystemExit(subprocess.run(
+        [sys.executable, str(target), *sys.argv[1:]]).returncode)
+os.execv(sys.executable, [sys.executable, str(target), *sys.argv[1:]])
