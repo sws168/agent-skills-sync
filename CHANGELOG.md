@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-25
 
 - Renamed **skill-sync → Agent Skills Sync** (repo `agent-skills-sync`,
   command `agent-skills-sync`). Legacy `skill-sync` command, `SKILL_SYNC_*`
@@ -10,6 +10,11 @@
 - Trilingual docs and CLI help: English, 简体中文, 한국어
   (`README.md` / `README.zh-CN.md` / `README.ko.md`, cross-linked;
   `--lang en|zh|ko`, `AGENT_SKILLS_SYNC_LANG`, or locale detection).
+- Removing a skill now leaves other skills linked in agent directories.
+- Fresh checkouts preserve executable CLI and installer permissions and LF
+  script line endings. Generated repository files support Python 3.9.
+- Cross-platform CI covers Linux (Python 3.9, 3.11, 3.13), Windows and
+  macOS (Python 3.11, 3.13).
 
 ## 0.2.0 — unreleased (as skill-sync; renamed in 0.3.0, names below superseded)
 
@@ -27,8 +32,8 @@
 - `new` scaffold and `remove` (moves to `repo/.trash/`, never deletes).
 - `agents` command; `--json` for status/list; `--version`.
 - Colour output (TTY-aware, `NO_COLOR`, `--color`).
-- `install.sh` (prefix install/uninstall, no sudo), GitHub Actions CI
-  (Ubuntu/macOS/Windows × Python 3.9/3.11/3.13), full README with comparison
+- `install.sh` (prefix install/uninstall, no sudo), cross-platform CI,
+  full README with comparison
   table and demo.
 
 ## 0.1.0
