@@ -610,5 +610,42 @@ class LangEdgeTest(unittest.TestCase):
             self.assertIn("claude", out.stdout)
 
 
+class WriteEscapeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.repo = root / "repo"
+        self.outside = root / "outside"
+        self.outside.mkdir()
+        self.repo.mkdir()
+        (self.repo / "mine").symlink_to(self.outside, target_is_directory=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_init_refuses_symlinked_mine(self):
+        out = run(self.repo, "init")
+        self.assertEqual(out.returncode, 1)
+        self.assertFalse((self.outside / ".gitkeep").exists())
+
+    def test_new_refuses_symlinked_mine(self):
+        out = run(self.repo, "new", "evil")
+        self.assertEqual(out.returncode, 1)
+        self.assertFalse((self.outside / "evil").exists())
+
+    def test_adopt_identical_backs_up_and_links(self):
+        repo = Path(self.tmp.name) / "repo2"
+        run(repo, "init")
+        for base in (repo / "mine" / "same", Path(self.tmp.name) / "agent" / "same"):
+            base.mkdir(parents=True)
+            (base / "SKILL.md").write_text("# same\n")
+        agent = Path(self.tmp.name) / "agent"
+        out = run(repo, "adopt", "--claude-dir", str(agent))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("backed up to same.bak-", out.stdout)
+        self.assertTrue((agent / "same").is_symlink())
+        self.assertEqual(len(list(agent.glob("same.bak-*"))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
