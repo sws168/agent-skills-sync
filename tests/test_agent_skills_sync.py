@@ -280,6 +280,7 @@ class NewRemoveTest(unittest.TestCase):
 
     def test_remove_moves_to_trash_and_unlinks(self):
         run(self.repo, "new", "gone")
+        run(self.repo, "new", "keep")
         run(self.repo, "link", "--claude-dir", str(self.claude))
         self.assertTrue((self.claude / "gone").is_symlink())
         dry = run(self.repo, "remove", "gone", "--dry-run",
@@ -290,6 +291,9 @@ class NewRemoveTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertFalse((self.repo / "mine" / "gone").exists())
         self.assertFalse((self.claude / "gone").exists())
+        self.assertFalse((self.claude / "gone").is_symlink())
+        self.assertTrue((self.claude / "keep").is_symlink())
+        self.assertTrue((self.claude / "keep" / "SKILL.md").is_file())
         trashed = list((self.repo / ".trash").glob("*-gone"))
         self.assertEqual(len(trashed), 1)
         self.assertTrue((trashed[0] / "SKILL.md").is_file())  # recoverable

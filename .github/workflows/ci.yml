@@ -33,9 +33,6 @@ jobs:
         shell: pwsh
         run: |
           reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
-      - name: Make CLI executable
-        if: runner.os != 'Windows'
-        run: chmod +x bin/agent-skills-sync bin/skill-sync install.sh
       - name: Unit tests
         run: python -m unittest discover -s tests -v
       - name: CLI smoke test
