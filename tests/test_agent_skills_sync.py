@@ -500,7 +500,7 @@ class RenameI18nTest(unittest.TestCase):
         names = ("README.md", "README.zh-CN.md", "README.ko.md")
         for name in names:
             text = (ROOT / name).read_text(encoding="utf-8")
-            self.assertIn("# Agent Skills Sync", text, name)
+            self.assertIn("Agent Skills Sync", text.splitlines()[0], name)
             for other in names:
                 self.assertIn(f"]({other})", text, f"{name} -> {other}")
             self.assertIn("sws168/agent-skills-sync", text, name)
