@@ -1,0 +1,10 @@
+{
+  "agents": {
+    "hermes": "~/.hermes/skills",
+    "mybot": "~/mybot/skills"
+  },
+  "disabled": [
+    "copilot",
+    "opencode"
+  ]
+}
