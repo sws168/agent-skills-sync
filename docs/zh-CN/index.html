@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Skills Sync — 一个技能库。 所有 AI Agent 共用。</title>
+<meta name="description" content="把精心打磨的技能集中到一个由你掌控的 Git 仓库，链接到 Claude Code、Codex 等本地 Agent。只修改一次，各端即可使用。">
+<link rel="canonical" href="https://sws168.github.io/agent-skills-sync/zh-CN/">
+<link rel="alternate" hreflang="en" href="https://sws168.github.io/agent-skills-sync/">
+<link rel="alternate" hreflang="zh-CN" href="https://sws168.github.io/agent-skills-sync/zh-CN/">
+<link rel="alternate" hreflang="ko" href="https://sws168.github.io/agent-skills-sync/ko/">
+<link rel="alternate" hreflang="x-default" href="https://sws168.github.io/agent-skills-sync/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Agent Skills Sync">
+<meta property="og:description" content="把精心打磨的技能集中到一个由你掌控的 Git 仓库，链接到 Claude Code、Codex 等本地 Agent。只修改一次，各端即可使用。">
+<meta property="og:image" content="https://sws168.github.io/agent-skills-sync/assets/social-preview.webp">
+<meta property="og:url" content="https://sws168.github.io/agent-skills-sync/zh-CN/">
+<link rel="stylesheet" href="../assets/site.css">
+<script defer src="../assets/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要内容</a>
+<header class="header"><div class="shell nav-shell">
+<a class="brand" href="../"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Agent Skills <b>Sync</b></span></a>
+<nav class="nav" aria-label="工作原理 · 支持的 Agent · 安装 · 参与贡献"><a href="#how">工作原理</a><a href="#agents">支持的 Agent</a><a href="#install">安装</a><a href="#contribute">参与贡献</a></nav>
+<div class="header-tools"><div class="languages" aria-label="Language"><a href="../" lang="en" >EN</a><a href="../zh-CN/" lang="zh-CN" aria-current="page">中文</a><a href="../ko/" lang="ko" >한국어</a></div><a class="icon-link" href="https://github.com/sws168/agent-skills-sync" aria-label="GitHub">↗</a></div>
+</div></header>
+<main id="main">
+<section class="hero shell">
+<div class="hero-copy"><a class="release" href="https://github.com/sws168/agent-skills-sync/releases/tag/v0.3.0"><span></span>v0.3.0 · 首个正式版本 <b>↗</b></a>
+<h1>一个技能库。<br><em>所有 AI Agent 共用。</em></h1>
+<p class="hero-desc">把精心打磨的技能集中到一个由你掌控的 Git 仓库，链接到 Claude Code、Codex 等本地 Agent。只修改一次，各端即可使用。</p>
+<div class="actions"><a class="button primary" href="#install">立即开始<span>→</span></a><a class="button secondary" href="https://github.com/sws168/agent-skills-sync">查看 GitHub<span>↗</span></a></div>
+<div class="facts"><span>MIT</span><span>Python 3.9+</span><span>Git</span></div></div>
+<div class="hero-visual">
+<div class="diagram"><div class="diagram-heading"><span class="dot"></span><span>Git 跨设备同步</span><span class="diagram-label">GIT</span></div>
+<div class="diagram-content"><div class="repo-node"><span class="folder-symbol" aria-hidden="true">▰</span><div><small>你的技能仓库</small><strong>skills-repo/</strong><div class="folder"><span>mine/</span><span>vendor/</span></div></div></div>
+<div class="connector"><span>↓</span></div><div class="agent-nodes"><div><b>CC</b><span>Claude Code</span></div><div><b>CX</b><span>Codex</span></div><div><b>···</b><span>本地 Agent</span></div></div></div></div>
+<div class="terminal" data-demo><div class="terminal-head"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span>交互式演示</span><small>模拟的本地工作区</small></div>
+<div class="demo-steps" aria-label="交互式演示"><button type="button" data-demo-step="0" aria-pressed="true">迁移</button><button type="button" data-demo-step="1" aria-pressed="false">同步链接</button><button type="button" data-demo-step="2" aria-pressed="false">健康检查</button></div>
+<div class="terminal-body" data-demo-panel="0" ><code><span class="prompt">$</span> agent-skills-sync adopt --dry-run</code><samp>research → mine/<br>web-design → vendor/</samp><span class="terminal-status">仅预览 · 不移动文件</span></div><div class="terminal-body" data-demo-panel="1" hidden><code><span class="prompt">$</span> agent-skills-sync adopt --link</code><samp>research 已链接 → Claude Code<br>research 已链接 → Codex + DeepSeek</samp><span class="terminal-status">同一来源 · 无需复制</span></div><div class="terminal-body" data-demo-panel="2" hidden><code><span class="prompt">$</span> agent-skills-sync doctor</code><samp>✓ 仓库存在<br>✓ 技能链接正常</samp><span class="terminal-status">0 个错误 · 示例输出</span></div></div>
+</div></section>
+<section class="section how" id="how"><div class="shell"><h2>让技能管理始终同步。</h2><div class="feature-grid"><article class="feature"><div class="feature-icon" aria-hidden="true">↳</div><h3>迁移已有技能</h3><p>将各本地 Agent 中的技能集中到一个仓库。移动文件前可先预览迁移计划。</p></article><article class="feature"><div class="feature-icon" aria-hidden="true">⇄</div><h3>只维护一份源文件</h3><p>通过符号链接让本地 Agent 读取同一份技能文件，告别多份副本内容不一致。</p></article><article class="feature"><div class="feature-icon" aria-hidden="true">✓</div><h3>掌控自己的文件</h3><p>遇到冲突会报告，强制操作时备份实际路径，移除的技能也可以恢复。</p></article></div></div></section>
+<section class="section shell" id="agents"><div class="section-heading"><h2>支持你的本地 Agent。</h2><p>自动检测已安装的 Agent，也可配置自定义目录。Codex 与 DeepSeek Harness 共享同一技能目录。</p></div><div class="agent-grid"><article class="agent"><span class="agent-icon" aria-hidden="true">CC</span><div><h3>Claude Code</h3><code>~/.claude/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">CX</span><div><h3>Codex</h3><code>~/.agents/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">DS</span><div><h3>DeepSeek Harness</h3><code>~/.agents/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">CU</span><div><h3>Cursor</h3><code>~/.cursor/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">GH</span><div><h3>GitHub Copilot</h3><code>~/.copilot/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">GE</span><div><h3>Gemini CLI</h3><code>~/.gemini/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">HE</span><div><h3>Hermes</h3><code>~/.hermes/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">GR</span><div><h3>Grok</h3><code>~/.grok/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">OC</span><div><h3>OpenCode</h3><code>~/.config/opencode/skills</code></div></article></div></section>
+<section class="section install-section" id="install"><div class="shell install-layout"><div><h2>几条命令即可开始。</h2><p>Python 3.9+ · 无第三方运行时依赖。跨设备同步通过 Git 实现。</p><a class="text-link" href="https://github.com/sws168/agent-skills-sync/blob/main/README.zh-CN.md#安装">查看完整安装指南 →</a><p class="windows-note">Windows 创建符号链接需要启用开发者模式或具备相应权限。</p></div><div class="install-card" data-install data-copy-label="复制" data-copied="已复制" data-copy-fail="请选中命令并复制。"><div class="install-tabs"><button type="button" data-install-tab="0" aria-pressed="true">macOS / Linux</button><button type="button" data-install-tab="1" aria-pressed="false">Windows</button><button type="button" class="copy-button" data-copy>复制</button></div><pre data-install-panel="0"><code>git clone --branch v0.3.0 https://github.com/sws168/agent-skills-sync.git
+cd agent-skills-sync
+./install.sh
+agent-skills-sync --version</code></pre><pre data-install-panel="1" hidden><code>git clone --branch v0.3.0 https://github.com/sws168/agent-skills-sync.git
+cd agent-skills-sync
+python bin/agent-skills-sync --version</code></pre><div class="install-next"><span>然后检查配置：</span><code data-next="0">agent-skills-sync doctor</code><code data-next="1" hidden>python bin/agent-skills-sync doctor</code></div><span role="status" class="copy-status" data-copy-status></span></div></div></section>
+<section class="section shell contribution" id="contribute"><div><h2>一起建设技能生态。</h2><p>报告缺陷、提出新的 Agent 适配建议、完善翻译，或提交 PR。每一份贡献都能让技能更容易跨平台复用。</p></div><div class="actions"><a class="button primary" href="https://github.com/sws168/agent-skills-sync/issues">提交 Issue <span>↗</span></a><a class="button secondary" href="https://github.com/sws168/agent-skills-sync/blob/main/CONTRIBUTING.md">贡献指南 <span>↗</span></a></div></section>
+</main><footer class="footer shell"><div><a class="brand" href="../"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent Skills Sync</a><p>技能保存在你自己的仓库中。官网不进行用户追踪。</p></div><div class="footer-links"><a href="https://github.com/sws168/agent-skills-sync/blob/main/README.zh-CN.md">完整文档</a><a href="https://github.com/sws168/agent-skills-sync/blob/main/LICENSE">MIT 许可证</a><a href="https://github.com/sws168/agent-skills-sync/releases/tag/v0.3.0">v0.3.0</a></div></footer>
+</body></html>

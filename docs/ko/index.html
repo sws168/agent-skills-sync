@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Skills Sync — 하나의 스킬 저장소. 모든 AI 에이전트.</title>
+<meta name="description" content="정성껏 만든 AI 스킬을 하나의 Git 저장소에 모으세요. Claude Code, Codex 등 로컬 에이전트에 연결하고 한 번 수정해 어디서나 사용하세요.">
+<link rel="canonical" href="https://sws168.github.io/agent-skills-sync/ko/">
+<link rel="alternate" hreflang="en" href="https://sws168.github.io/agent-skills-sync/">
+<link rel="alternate" hreflang="zh-CN" href="https://sws168.github.io/agent-skills-sync/zh-CN/">
+<link rel="alternate" hreflang="ko" href="https://sws168.github.io/agent-skills-sync/ko/">
+<link rel="alternate" hreflang="x-default" href="https://sws168.github.io/agent-skills-sync/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Agent Skills Sync">
+<meta property="og:description" content="정성껏 만든 AI 스킬을 하나의 Git 저장소에 모으세요. Claude Code, Codex 등 로컬 에이전트에 연결하고 한 번 수정해 어디서나 사용하세요.">
+<meta property="og:image" content="https://sws168.github.io/agent-skills-sync/assets/social-preview.webp">
+<meta property="og:url" content="https://sws168.github.io/agent-skills-sync/ko/">
+<link rel="stylesheet" href="../assets/site.css">
+<script defer src="../assets/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 이동</a>
+<header class="header"><div class="shell nav-shell">
+<a class="brand" href="../"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Agent Skills <b>Sync</b></span></a>
+<nav class="nav" aria-label="작동 방식 · 지원 에이전트 · 설치 · 기여"><a href="#how">작동 방식</a><a href="#agents">지원 에이전트</a><a href="#install">설치</a><a href="#contribute">기여</a></nav>
+<div class="header-tools"><div class="languages" aria-label="Language"><a href="../" lang="en" >EN</a><a href="../zh-CN/" lang="zh-CN" >中文</a><a href="../ko/" lang="ko" aria-current="page">한국어</a></div><a class="icon-link" href="https://github.com/sws168/agent-skills-sync" aria-label="GitHub">↗</a></div>
+</div></header>
+<main id="main">
+<section class="hero shell">
+<div class="hero-copy"><a class="release" href="https://github.com/sws168/agent-skills-sync/releases/tag/v0.3.0"><span></span>v0.3.0 · 첫 정식 릴리스 <b>↗</b></a>
+<h1>하나의 스킬 저장소.<br><em>모든 AI 에이전트.</em></h1>
+<p class="hero-desc">정성껏 만든 AI 스킬을 하나의 Git 저장소에 모으세요. Claude Code, Codex 등 로컬 에이전트에 연결하고 한 번 수정해 어디서나 사용하세요.</p>
+<div class="actions"><a class="button primary" href="#install">시작하기<span>→</span></a><a class="button secondary" href="https://github.com/sws168/agent-skills-sync">GitHub에서 보기<span>↗</span></a></div>
+<div class="facts"><span>MIT</span><span>Python 3.9+</span><span>Git</span></div></div>
+<div class="hero-visual">
+<div class="diagram"><div class="diagram-heading"><span class="dot"></span><span>Git으로 여러 기기 동기화</span><span class="diagram-label">GIT</span></div>
+<div class="diagram-content"><div class="repo-node"><span class="folder-symbol" aria-hidden="true">▰</span><div><small>내 스킬 저장소</small><strong>skills-repo/</strong><div class="folder"><span>mine/</span><span>vendor/</span></div></div></div>
+<div class="connector"><span>↓</span></div><div class="agent-nodes"><div><b>CC</b><span>Claude Code</span></div><div><b>CX</b><span>Codex</span></div><div><b>···</b><span>로컬 에이전트</span></div></div></div></div>
+<div class="terminal" data-demo><div class="terminal-head"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span>인터랙티브 미리보기</span><small>가상의 로컬 작업 공간</small></div>
+<div class="demo-steps" aria-label="인터랙티브 미리보기"><button type="button" data-demo-step="0" aria-pressed="true">가져오기</button><button type="button" data-demo-step="1" aria-pressed="false">연결</button><button type="button" data-demo-step="2" aria-pressed="false">상태 확인</button></div>
+<div class="terminal-body" data-demo-panel="0" ><code><span class="prompt">$</span> agent-skills-sync adopt --dry-run</code><samp>research → mine/<br>web-design → vendor/</samp><span class="terminal-status">미리보기 · 파일 이동 없음</span></div><div class="terminal-body" data-demo-panel="1" hidden><code><span class="prompt">$</span> agent-skills-sync adopt --link</code><samp>research 연결됨 → Claude Code<br>research 연결됨 → Codex + DeepSeek</samp><span class="terminal-status">동일한 원본 · 복제 없이 사용</span></div><div class="terminal-body" data-demo-panel="2" hidden><code><span class="prompt">$</span> agent-skills-sync doctor</code><samp>✓ 저장소 존재<br>✓ 스킬 링크 정상</samp><span class="terminal-status">오류 0개 · 예시 출력</span></div></div>
+</div></section>
+<section class="section how" id="how"><div class="shell"><h2>스킬 관리 흐름을 동기화하세요.</h2><div class="feature-grid"><article class="feature"><div class="feature-icon" aria-hidden="true">↳</div><h3>기존 스킬 가져오기</h3><p>에이전트마다 흩어진 스킬을 하나의 저장소로 모으세요. 파일을 이동하기 전에 계획을 확인할 수 있습니다.</p></article><article class="feature"><div class="feature-icon" aria-hidden="true">⇄</div><h3>하나의 원본만 수정</h3><p>심볼릭 링크로 로컬 에이전트가 같은 스킬 파일을 읽습니다. 복제본의 불일치를 줄일 수 있습니다.</p></article><article class="feature"><div class="feature-icon" aria-hidden="true">✓</div><h3>파일을 직접 관리</h3><p>충돌은 보고되며 강제 작업 시 실제 경로를 백업합니다. 제거한 스킬도 복구할 수 있습니다.</p></article></div></div></section>
+<section class="section shell" id="agents"><div class="section-heading"><h2>로컬 에이전트와 함께 사용하세요.</h2><p>설치된 에이전트를 자동 감지하거나 사용자 지정 디렉터리를 설정하세요. Codex와 DeepSeek Harness는 같은 스킬 허브를 공유합니다.</p></div><div class="agent-grid"><article class="agent"><span class="agent-icon" aria-hidden="true">CC</span><div><h3>Claude Code</h3><code>~/.claude/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">CX</span><div><h3>Codex</h3><code>~/.agents/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">DS</span><div><h3>DeepSeek Harness</h3><code>~/.agents/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">CU</span><div><h3>Cursor</h3><code>~/.cursor/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">GH</span><div><h3>GitHub Copilot</h3><code>~/.copilot/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">GE</span><div><h3>Gemini CLI</h3><code>~/.gemini/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">HE</span><div><h3>Hermes</h3><code>~/.hermes/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">GR</span><div><h3>Grok</h3><code>~/.grok/skills</code></div></article><article class="agent"><span class="agent-icon" aria-hidden="true">OC</span><div><h3>OpenCode</h3><code>~/.config/opencode/skills</code></div></article></div></section>
+<section class="section install-section" id="install"><div class="shell install-layout"><div><h2>몇 가지 명령으로 시작하세요.</h2><p>Python 3.9+ · 추가 런타임 의존성 없음. 기기 간 동기화에는 Git을 사용합니다.</p><a class="text-link" href="https://github.com/sws168/agent-skills-sync/blob/main/README.ko.md#설치">전체 설치 안내 보기 →</a><p class="windows-note">Windows에서 심볼릭 링크를 만들려면 개발자 모드 또는 충분한 권한이 필요합니다.</p></div><div class="install-card" data-install data-copy-label="복사" data-copied="복사됨" data-copy-fail="명령을 선택해 복사하세요."><div class="install-tabs"><button type="button" data-install-tab="0" aria-pressed="true">macOS / Linux</button><button type="button" data-install-tab="1" aria-pressed="false">Windows</button><button type="button" class="copy-button" data-copy>복사</button></div><pre data-install-panel="0"><code>git clone --branch v0.3.0 https://github.com/sws168/agent-skills-sync.git
+cd agent-skills-sync
+./install.sh
+agent-skills-sync --version</code></pre><pre data-install-panel="1" hidden><code>git clone --branch v0.3.0 https://github.com/sws168/agent-skills-sync.git
+cd agent-skills-sync
+python bin/agent-skills-sync --version</code></pre><div class="install-next"><span>설정 확인:</span><code data-next="0">agent-skills-sync doctor</code><code data-next="1" hidden>python bin/agent-skills-sync doctor</code></div><span role="status" class="copy-status" data-copy-status></span></div></div></section>
+<section class="section shell contribution" id="contribute"><div><h2>스킬 생태계를 함께 만들어가요.</h2><p>버그를 신고하거나 새 에이전트를 제안하고, 번역을 개선하거나 PR을 제출하세요. 모든 기여가 스킬의 재사용성을 높입니다.</p></div><div class="actions"><a class="button primary" href="https://github.com/sws168/agent-skills-sync/issues">이슈 등록 <span>↗</span></a><a class="button secondary" href="https://github.com/sws168/agent-skills-sync/blob/main/CONTRIBUTING.md">기여 가이드 <span>↗</span></a></div></section>
+</main><footer class="footer shell"><div><a class="brand" href="../"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent Skills Sync</a><p>스킬은 내 저장소에 보관됩니다. 웹사이트는 사용자를 추적하지 않습니다.</p></div><div class="footer-links"><a href="https://github.com/sws168/agent-skills-sync/blob/main/README.ko.md">전체 문서</a><a href="https://github.com/sws168/agent-skills-sync/blob/main/LICENSE">MIT 라이선스</a><a href="https://github.com/sws168/agent-skills-sync/releases/tag/v0.3.0">v0.3.0</a></div></footer>
+</body></html>
