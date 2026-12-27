@@ -279,3 +279,6 @@ switches, runtime output stays English.
 > Renamed from **skill-sync**: the old `skill-sync` command, `SKILL_SYNC_*`
 > environment variables and `~/.config/skill-sync/config.json` still work
 > as legacy aliases; new names take precedence.
+
+
+> Tip: after your first `agent-skills-sync link`, run `agent-skills-sync doctor` to verify that every symlink and SKILL.md frontmatter is healthy.
